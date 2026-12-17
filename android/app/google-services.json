@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "288819461870",
+    "firebase_url": "https://campuspool-5820-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "campuspool-5820",
+    "storage_bucket": "campuspool-5820.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:288819461870:android:7c863ef852974348383dff",
+        "android_client_info": {
+          "package_name": "pk.campuspool.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA0hvxzYsEEnV-LVkIl56G7EyN3G_Veyjw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

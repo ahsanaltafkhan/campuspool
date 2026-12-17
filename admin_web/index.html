@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>CampusPool Admin</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">CampusPool <span>Admin</span></div>
+    <nav id="tabs" hidden>
+      <button data-tab="queue" class="active">Verification queue</button>
+      <button data-tab="users">Users</button>
+      <button data-tab="incidents">Incidents</button>
+      <button data-tab="institutes">Institutes</button>
+    </nav>
+    <div id="who"></div>
+  </header>
+
+  <main>
+    <section id="login" class="card narrow" hidden>
+      <h1>Sign in</h1>
+      <p class="muted">Admins only. Your Firebase UID must exist in <code>admins/{uid}</code>.</p>
+      <form id="loginForm">
+        <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+        <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+        <button type="submit">Sign in</button>
+      </form>
+      <p id="loginError" class="error"></p>
+    </section>
+
+    <section id="view-queue" class="view" hidden>
+      <div class="toolbar">
+        <h2>Pending verifications</h2>
+        <select id="layerFilter">
+          <option value="">All layers</option>
+          <option value="institute">Institute</option>
+          <option value="studentId">Student ID</option>
+          <option value="selfie">Selfie</option>
+          <option value="license">License</option>
+          <option value="vehicle">Vehicle</option>
+        </select>
+      </div>
+      <div id="queue" class="grid"></div>
+    </section>
+
+    <section id="view-users" class="view" hidden>
+      <div class="toolbar">
+        <h2>Users</h2>
+        <input id="uidSearch" placeholder="Firebase UID">
+        <button id="uidGo">Open</button>
+        <button id="showSuspended" class="ghost">Show suspended</button>
+      </div>
+      <div id="users" class="grid"></div>
+    </section>
+
+    <section id="view-incidents" class="view" hidden>
+      <div class="toolbar"><h2>Open incidents &amp; SOS</h2></div>
+      <div id="incidents" class="grid"></div>
+    </section>
+
+    <section id="view-institutes" class="view" hidden>
+      <div class="toolbar">
+        <h2>Institutes</h2>
+        <button id="seed">Seed / update built-in institutes</button>
+      </div>
+      <p class="muted">The app reads this collection, so you can add institutes here without an app release.
+        <code>emailRegex</code> drives automatic Institute ✓ verification in <code>firestore.rules</code>.</p>
+      <div id="institutes" class="list"></div>
+    </section>
+  </main>
+
+  <dialog id="lightbox"><img alt="Document"><form method="dialog"><button>Close</button></form></dialog>
+  <div id="toast" role="status"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

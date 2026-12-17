@@ -1,0 +1,354 @@
+rules_version = '2';
+
+// CampusPool — Cloud Firestore security rules (Spark plan, no Cloud Functions).
+//
+// Gating:
+//  * Riders can book only with Institute ✓ + ID ✓ + Selfie ✓ (and not suspended).
+//  * Drivers can post only with the above + License ✓ + Vehicle ✓.
+//  * Users can move a layer to "pending" but only admins can approve it —
+//    except the Institute layer, which is auto-approved when the verified
+//    sign-in email matches institutes/{id}.emailRegex.
+//  * Seat counts can only change together with the booking transition that
+//    justifies them (checked with getAfter), so rides can't be overbooked.
+//  * The boarding PIN lives in a rider-only doc; the driver's guess is compared
+//    here, server-side.
+//  * Sensitive data (registration no., licence digits, contacts) lives in
+//    users/{uid}/private/* — owner + admins only. Raw CNICs are never stored.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ------------------------------------------------------------ helpers
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function verifiedEmail() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(uid()));
+    }
+    function userPath(u) { return /databases/$(database)/documents/users/$(u); }
+    function hasProfile() { return exists(userPath(uid())); }
+    function me() { return get(userPath(uid())).data; }
+    function active() {
+      return verifiedEmail() && hasProfile() && me().suspended == false;
+    }
+    function approved(u, layer) { return u.verification[layer] == 'approved'; }
+    function canBook() {
+      return active()
+        && approved(me(), 'institute')
+        && approved(me(), 'studentId')
+        && approved(me(), 'selfie');
+    }
+    function canDrive() {
+      return canBook()
+        && approved(me(), 'license')
+        && approved(me(), 'vehicle')
+        && ('vehicle' in me());
+    }
+    function layers() { return ['institute', 'studentId', 'selfie', 'license', 'vehicle']; }
+    function emailMatches(instituteId) {
+      let p = /databases/$(database)/documents/institutes/$(instituteId);
+      return verifiedEmail()
+        && exists(p)
+        && request.auth.token.email.lower().matches(get(p).data.emailRegex);
+    }
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Admins can do anything (approve layers, suspend users, moderate).
+    match /{document=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // ---------------------------------------------------------- admins
+    match /admins/{adminId} {
+      // Created manually in the Firebase console. Users may only check
+      // their own admin status (used by the admin web panel).
+      allow read: if signedIn() && adminId == uid();
+    }
+
+    // ------------------------------------------------------ institutes
+    match /institutes/{instituteId} {
+      allow read: if signedIn();
+    }
+
+    // ----------------------------------------------------------- users
+    match /users/{userId} {
+      allow read: if active() || (signedIn() && userId == uid());
+
+      function validInitialVerification(d) {
+        let v = d.verification;
+        return v.keys().hasOnly(layers())
+          && v.studentId == 'none' && v.selfie == 'none'
+          && v.license == 'none' && v.vehicle == 'none'
+          && (v.institute == 'none'
+              || (v.institute == 'approved' && emailMatches(d.instituteId)));
+      }
+
+      allow create: if signedIn() && userId == uid() && verifiedEmail()
+        && request.resource.data.keys().hasOnly(
+             ['displayName', 'instituteId', 'gender', 'wantsToDrive',
+              'verification', 'suspended', 'createdAt'])
+        && request.resource.data.displayName is string
+        && request.resource.data.displayName.size() >= 2
+        && request.resource.data.displayName.size() <= 60
+        && request.resource.data.instituteId is string
+        && request.resource.data.gender in ['female', 'male', 'other']
+        && request.resource.data.suspended == false
+        && validInitialVerification(request.resource.data);
+
+      function layerOk(l) {
+        let before = resource.data.verification[l];
+        let after = request.resource.data.verification[l];
+        return after == before
+          || after == 'pending'
+          || (l == 'institute' && after == 'approved'
+              && emailMatches(resource.data.instituteId));
+      }
+
+      allow update: if signedIn() && userId == uid() && verifiedEmail()
+        && resource.data.suspended == false
+        && changed().hasOnly(['displayName', 'wantsToDrive', 'department',
+                              'campus', 'vehicle', 'verification'])
+        && request.resource.data.verification.keys().hasOnly(layers())
+        && layerOk('institute') && layerOk('studentId') && layerOk('selfie')
+        && layerOk('license') && layerOk('vehicle')
+        // Changing the vehicle always sends it back for review.
+        && (!('vehicle' in changed())
+            || request.resource.data.verification.vehicle == 'pending');
+
+      // Owner + admins only: registration number, licence last 4, trusted
+      // contacts, FCM installation ids.
+      match /private/{docId} {
+        allow read, write: if signedIn() && userId == uid();
+      }
+
+      // In-app notification inbox (replaces server-sent push on Spark).
+      match /inbox/{msgId} {
+        allow read, delete: if signedIn() && userId == uid();
+        allow update: if signedIn() && userId == uid()
+          && changed().hasOnly(['read']);
+        allow create: if active()
+          && request.resource.data.fromUid == uid()
+          && request.resource.data.keys().hasOnly(
+               ['fromUid', 'title', 'body', 'rideId', 'read', 'createdAt'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() <= 80
+          && request.resource.data.body is string
+          && request.resource.data.body.size() <= 300;
+      }
+    }
+
+    // ------------------------------------------- verification requests
+    // id = {uid}_{layer}
+    match /verificationRequests/{reqId} {
+      allow read: if signedIn() && resource.data.uid == uid();
+      allow create, update: if verifiedEmail() && hasProfile()
+        && me().suspended == false
+        && request.resource.data.uid == uid()
+        && request.resource.data.layer in layers()
+        && reqId == uid() + '_' + request.resource.data.layer
+        && request.resource.data.status == 'pending'
+        && request.resource.data.reviewedAt == null
+        && request.resource.data.note == null
+        && request.resource.data.keys().hasOnly(
+             ['uid', 'layer', 'status', 'docPaths', 'meta',
+              'submittedAt', 'reviewedAt', 'note']);
+    }
+
+    // ------------------------------------------------------------ rides
+    match /rides/{rideId} {
+      function bookingPath(riderId) {
+        return /databases/$(database)/documents/rides/$(rideId)/bookings/$(riderId);
+      }
+      function holding(status) { return status in ['requested', 'accepted']; }
+
+      // Every seatsAvailable change must name the booking (seatTxRider) whose
+      // transition in the same write justifies it.
+      function seatChangeValid() {
+        let rid = request.resource.data.seatTxRider;
+        let after = getAfter(bookingPath(rid)).data;
+        let delta = request.resource.data.seatsAvailable - resource.data.seatsAvailable;
+        let wasHolding = exists(bookingPath(rid)) && holding(get(bookingPath(rid)).data.status);
+        return request.resource.data.seatsAvailable >= 0
+          && request.resource.data.seatsAvailable <= resource.data.seatsTotal
+          && (
+            (delta == -after.seats && after.status == 'requested' && !wasHolding)
+            || (delta == after.seats && wasHolding
+                && after.status in ['rejected', 'cancelled', 'noShow'])
+          );
+      }
+
+      allow read: if active();
+
+      allow create: if canDrive()
+        && request.resource.data.driverId == uid()
+        && request.resource.data.driverName == me().displayName
+        && request.resource.data.driverInstituteId == me().instituteId
+        && request.resource.data.vehicle == me().vehicle
+        && request.resource.data.status == 'open'
+        && request.resource.data.seatsTotal is int
+        && request.resource.data.seatsTotal >= 1
+        && request.resource.data.seatsTotal <= me().vehicle.seats
+        && request.resource.data.seatsAvailable == request.resource.data.seatsTotal
+        && request.resource.data.farePerSeat is int
+        && request.resource.data.farePerSeat >= 0
+        && request.resource.data.farePerSeat <= 5000
+        && request.resource.data.departureAt is timestamp
+        && request.resource.data.departureAt > request.time
+        && request.resource.data.womenOnly is bool
+        && (request.resource.data.womenOnly == false || me().gender == 'female')
+        && request.resource.data.myInstituteOnly is bool;
+
+      // Driver: lifecycle + seat releases (reject / no-show).
+      allow update: if active() && resource.data.driverId == uid()
+        && changed().hasOnly(['status', 'seatsAvailable', 'seatTxRider',
+                              'startedAt', 'completedAt'])
+        && (!('seatsAvailable' in changed()) || seatChangeValid())
+        && (!('status' in changed())
+            || (resource.data.status == 'open'
+                && request.resource.data.status in ['active', 'cancelled'])
+            || (resource.data.status == 'active'
+                && request.resource.data.status in ['completed', 'cancelled']));
+
+      // Rider: seat hold on request, seat release on cancel.
+      allow update: if active() && resource.data.driverId != uid()
+        && changed().hasOnly(['seatsAvailable', 'seatTxRider'])
+        && request.resource.data.seatTxRider == uid()
+        && resource.data.status in ['open', 'active']
+        && seatChangeValid();
+
+      // ------------------------------------------------------ bookings
+      // id = rider uid → one booking per rider per ride.
+      match /bookings/{riderId} {
+        function ride() { return get(/databases/$(database)/documents/rides/$(rideId)).data; }
+        function rideAfter() { return getAfter(/databases/$(database)/documents/rides/$(rideId)).data; }
+        function isDriver() { return signedIn() && ride().driverId == uid(); }
+        function secretPin() {
+          return get(/databases/$(database)/documents/rides/$(rideId)/bookings/$(riderId)/secret/pin).data.pin;
+        }
+
+        function validRequest(d) {
+          let r = ride();
+          return canBook()
+            && d.keys().hasOnly(['rideId', 'riderId', 'driverId', 'riderName',
+                                 'riderInstituteId', 'riderBadges', 'seats',
+                                 'status', 'pinAttempts', 'createdAt'])
+            && d.rideId == rideId
+            && d.riderId == uid()
+            && d.driverId == r.driverId
+            && d.riderName == me().displayName
+            && d.riderInstituteId == me().instituteId
+            && d.status == 'requested'
+            && d.pinAttempts == 0
+            && d.seats is int && d.seats >= 1 && d.seats <= r.seatsAvailable
+            && r.status == 'open'
+            && r.driverId != uid()
+            && (r.womenOnly == false || me().gender == 'female')
+            && (r.myInstituteOnly == false || r.driverInstituteId == me().instituteId)
+            && rideAfter().seatsAvailable == r.seatsAvailable - d.seats
+            && existsAfter(/databases/$(database)/documents/rides/$(rideId)/bookings/$(riderId)/secret/pin);
+        }
+
+        allow read: if signedIn() && (riderId == uid() || isDriver());
+
+        allow create: if signedIn() && riderId == uid()
+          && validRequest(request.resource.data);
+
+        // Rider: re-request after cancel/decline, or cancel (releases seats).
+        allow update: if signedIn() && riderId == uid() && (
+          (resource.data.status in ['cancelled', 'rejected']
+            && validRequest(request.resource.data))
+          || (resource.data.status in ['requested', 'accepted']
+            && request.resource.data.status == 'cancelled'
+            && changed().hasOnly(['status', 'cancelledAt'])
+            && rideAfter().seatsAvailable == ride().seatsAvailable + resource.data.seats)
+        );
+
+        // Driver: accept / decline / no-show / board (PIN) / complete.
+        allow update: if isDriver() && active() && (
+          // accept
+          (resource.data.status == 'requested'
+            && request.resource.data.status == 'accepted'
+            && changed().hasOnly(['status', 'respondedAt']))
+          // decline (releases seats)
+          || (resource.data.status in ['requested', 'accepted']
+            && request.resource.data.status == 'rejected'
+            && changed().hasOnly(['status', 'respondedAt'])
+            && rideAfter().seatsAvailable == ride().seatsAvailable + resource.data.seats)
+          // no-show (releases seats)
+          || (resource.data.status == 'accepted'
+            && request.resource.data.status == 'noShow'
+            && changed().hasOnly(['status'])
+            && rideAfter().seatsAvailable == ride().seatsAvailable + resource.data.seats)
+          // PIN step 1: record a guess. Every guess is counted BEFORE it is
+          // checked, so brute force is capped at 5 tries.
+          || (resource.data.status == 'accepted'
+            && changed().hasOnly(['pinGuess', 'pinAttempts', 'lastPinAt'])
+            && resource.data.pinAttempts < 5
+            && request.resource.data.pinAttempts == resource.data.pinAttempts + 1
+            && request.resource.data.pinGuess is string)
+          // PIN step 2: board only if the recorded guess matches the
+          // rider-only secret PIN.
+          || (resource.data.status == 'accepted'
+            && request.resource.data.status == 'boarded'
+            && changed().hasOnly(['status', 'boardedAt'])
+            && resource.data.pinGuess == secretPin())
+          // complete
+          || (resource.data.status == 'boarded'
+            && request.resource.data.status == 'completed'
+            && changed().hasOnly(['status']))
+        );
+
+        // Rider-only boarding PIN. The driver never reads it; the rule above
+        // compares their guess server-side.
+        match /secret/{docId} {
+          allow read: if signedIn() && riderId == uid();
+          allow create, update: if signedIn() && riderId == uid()
+            && request.resource.data.keys().hasOnly(['pin', 'riderId'])
+            && request.resource.data.riderId == uid()
+            && request.resource.data.pin is string
+            && request.resource.data.pin.matches('^[0-9]{4}$');
+        }
+      }
+    }
+
+    // "My bookings" collection-group query.
+    match /{path=**}/bookings/{bookingId} {
+      allow read: if signedIn() && resource.data.riderId == uid();
+    }
+
+    // ---------------------------------------------------------- ratings
+    // id = {rideId}_{fromUid}_{toUid}
+    match /ratings/{ratingId} {
+      function participated(rideId, riderId) {
+        let p = /databases/$(database)/documents/rides/$(rideId)/bookings/$(riderId);
+        return exists(p) && get(p).data.status in ['boarded', 'completed', 'noShow'];
+      }
+      function validRating(d) {
+        let r = get(/databases/$(database)/documents/rides/$(d.rideId)).data;
+        return active()
+          && d.fromUid == uid()
+          && ratingId == d.rideId + '_' + d.fromUid + '_' + d.toUid
+          && d.stars is int && d.stars >= 1 && d.stars <= 5
+          && d.tags is list && d.tags.size() <= 8
+          && d.fromUid != d.toUid
+          && ((r.driverId == d.fromUid && participated(d.rideId, d.toUid))
+              || (r.driverId == d.toUid && participated(d.rideId, d.fromUid)));
+      }
+      allow read: if active();
+      allow create, update: if validRating(request.resource.data);
+    }
+
+    // -------------------------------------------------------- incidents
+    // SOS + confidential reports: reporter and admins only.
+    match /incidents/{incidentId} {
+      allow read: if signedIn() && resource.data.reporterId == uid();
+      allow create: if verifiedEmail() && hasProfile()
+        && request.resource.data.reporterId == uid()
+        && request.resource.data.type in ['sos', 'report']
+        && request.resource.data.status == 'open';
+    }
+  }
+}

@@ -1,0 +1,282 @@
+[
+ {
+  "id": "comsats-isb",
+  "name": "COMSATS University Islamabad",
+  "shortName": "COMSATS",
+  "campus": "Park Road, Chak Shahzad",
+  "emailDomains": [
+   "comsats.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(comsats\\.edu\\.pk)$",
+  "lat": 33.6518,
+  "lng": 73.1566,
+  "active": true
+ },
+ {
+  "id": "nust-h12",
+  "name": "National University of Sciences & Technology",
+  "shortName": "NUST",
+  "campus": "H-12",
+  "emailDomains": [
+   "nust.edu.pk",
+   "seecs.edu.pk",
+   "smme.edu.pk",
+   "nbs.edu.pk",
+   "scee.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(nust\\.edu\\.pk|seecs\\.edu\\.pk|smme\\.edu\\.pk|nbs\\.edu\\.pk|scee\\.edu\\.pk)$",
+  "lat": 33.6425,
+  "lng": 72.993,
+  "active": true
+ },
+ {
+  "id": "fast-isb",
+  "name": "FAST-NUCES Islamabad",
+  "shortName": "FAST",
+  "campus": "H-11/4",
+  "emailDomains": [
+   "nu.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(nu\\.edu\\.pk)$",
+  "lat": 33.6561,
+  "lng": 73.0164,
+  "active": true
+ },
+ {
+  "id": "bahria-e8",
+  "name": "Bahria University Islamabad",
+  "shortName": "Bahria",
+  "campus": "E-8",
+  "emailDomains": [
+   "bahria.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(bahria\\.edu\\.pk)$",
+  "lat": 33.7149,
+  "lng": 73.027,
+  "active": true
+ },
+ {
+  "id": "air-e9",
+  "name": "Air University",
+  "shortName": "Air Uni",
+  "campus": "E-9",
+  "emailDomains": [
+   "au.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(au\\.edu\\.pk)$",
+  "lat": 33.713,
+  "lng": 73.0247,
+  "active": true
+ },
+ {
+  "id": "qau",
+  "name": "Quaid-i-Azam University",
+  "shortName": "QAU",
+  "campus": "University Road",
+  "emailDomains": [
+   "qau.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(qau\\.edu\\.pk)$",
+  "lat": 33.747,
+  "lng": 73.1385,
+  "active": true
+ },
+ {
+  "id": "iiui",
+  "name": "International Islamic University Islamabad",
+  "shortName": "IIUI",
+  "campus": "H-10",
+  "emailDomains": [
+   "iiu.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(iiu\\.edu\\.pk)$",
+  "lat": 33.6588,
+  "lng": 73.0263,
+  "active": true
+ },
+ {
+  "id": "numl",
+  "name": "National University of Modern Languages",
+  "shortName": "NUML",
+  "campus": "H-9",
+  "emailDomains": [
+   "numl.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(numl\\.edu\\.pk)$",
+  "lat": 33.6625,
+  "lng": 73.0562,
+  "active": true
+ },
+ {
+  "id": "riphah",
+  "name": "Riphah International University",
+  "shortName": "Riphah",
+  "campus": "I-14 / Westridge",
+  "emailDomains": [
+   "riphah.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(riphah\\.edu\\.pk)$",
+  "lat": 33.6274,
+  "lng": 73.0181,
+  "active": true
+ },
+ {
+  "id": "ist",
+  "name": "Institute of Space Technology",
+  "shortName": "IST",
+  "campus": "Islamabad Highway",
+  "emailDomains": [
+   "ist.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(ist\\.edu\\.pk)$",
+  "lat": 33.5294,
+  "lng": 73.1586,
+  "active": true
+ },
+ {
+  "id": "pieas",
+  "name": "Pakistan Institute of Engineering & Applied Sciences",
+  "shortName": "PIEAS",
+  "campus": "Nilore",
+  "emailDomains": [
+   "pieas.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(pieas\\.edu\\.pk)$",
+  "lat": 33.6487,
+  "lng": 73.2595,
+  "active": true
+ },
+ {
+  "id": "cust",
+  "name": "Capital University of Science & Technology",
+  "shortName": "CUST",
+  "campus": "Islamabad Expressway, Zone-V",
+  "emailDomains": [
+   "cust.edu.pk",
+   "cust.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(cust\\.edu\\.pk|cust\\.pk)$",
+  "lat": 33.5367,
+  "lng": 73.168,
+  "active": true
+ },
+ {
+  "id": "nutech",
+  "name": "National University of Technology",
+  "shortName": "NUTECH",
+  "campus": "I-12",
+  "emailDomains": [
+   "nutech.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(nutech\\.edu\\.pk)$",
+  "lat": 33.6371,
+  "lng": 73.0533,
+  "active": true
+ },
+ {
+  "id": "fui",
+  "name": "Foundation University Islamabad",
+  "shortName": "FUI",
+  "campus": "DHA Phase I / FUSST Rawalpindi",
+  "emailDomains": [
+   "fui.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(fui\\.edu\\.pk)$",
+  "lat": 33.542,
+  "lng": 73.105,
+  "active": true
+ },
+ {
+  "id": "ndu",
+  "name": "National Defence University",
+  "shortName": "NDU",
+  "campus": "E-9",
+  "emailDomains": [
+   "ndu.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(ndu\\.edu\\.pk)$",
+  "lat": 33.7155,
+  "lng": 73.035,
+  "active": true
+ },
+ {
+  "id": "pide",
+  "name": "Pakistan Institute of Development Economics",
+  "shortName": "PIDE",
+  "campus": "QAU Campus",
+  "emailDomains": [
+   "pide.edu.pk",
+   "pide.org.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(pide\\.edu\\.pk|pide\\.org\\.pk)$",
+  "lat": 33.739,
+  "lng": 73.1375,
+  "active": true
+ },
+ {
+  "id": "stmu",
+  "name": "Shifa Tameer-e-Millat University",
+  "shortName": "Shifa",
+  "campus": "H-8/4",
+  "emailDomains": [
+   "stmu.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(stmu\\.edu\\.pk)$",
+  "lat": 33.6779,
+  "lng": 73.071,
+  "active": true
+ },
+ {
+  "id": "szabmu",
+  "name": "Shaheed Zulfiqar Ali Bhutto Medical University",
+  "shortName": "SZABMU",
+  "campus": "PIMS, G-8/3",
+  "emailDomains": [
+   "szabmu.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(szabmu\\.edu\\.pk)$",
+  "lat": 33.7,
+  "lng": 73.05,
+  "active": true
+ },
+ {
+  "id": "szabist-isb",
+  "name": "SZABIST Islamabad",
+  "shortName": "SZABIST",
+  "campus": "H-8/4",
+  "emailDomains": [
+   "szabist-isb.edu.pk",
+   "szabist.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(szabist-isb\\.edu\\.pk|szabist\\.edu\\.pk)$",
+  "lat": 33.676,
+  "lng": 73.068,
+  "active": true
+ },
+ {
+  "id": "fjwu",
+  "name": "Fatima Jinnah Women University",
+  "shortName": "FJWU",
+  "campus": "The Mall, Rawalpindi",
+  "emailDomains": [
+   "fjwu.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(fjwu\\.edu\\.pk)$",
+  "lat": 33.5873,
+  "lng": 73.0647,
+  "active": true
+ },
+ {
+  "id": "uaar",
+  "name": "PMAS Arid Agriculture University",
+  "shortName": "Arid Uni",
+  "campus": "Murree Road, Rawalpindi",
+  "emailDomains": [
+   "uaar.edu.pk"
+  ],
+  "emailRegex": "^[^@]+@([a-z0-9-]+\\.)*(uaar\\.edu\\.pk)$",
+  "lat": 33.6497,
+  "lng": 73.0817,
+  "active": true
+ }
+]
