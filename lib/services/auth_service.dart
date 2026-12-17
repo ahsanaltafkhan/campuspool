@@ -1,4 +1,10 @@
+import 'dart:convert';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import '../firebase_options.dart';
 
 class AuthService {
   AuthService(this._auth);
@@ -12,7 +18,7 @@ class AuthService {
       email: email.trim().toLowerCase(),
       password: password,
     );
-    await cred.user!.sendEmailVerification();
+    await _sendVerification(cred.user!);
     return cred.user!;
   }
 
@@ -24,8 +30,42 @@ class AuthService {
     return cred.user!;
   }
 
-  Future<void> sendEmailVerification() async =>
-      _auth.currentUser?.sendEmailVerification();
+  Future<void> sendEmailVerification() async {
+    final u = _auth.currentUser;
+    if (u != null) await _sendVerification(u);
+  }
+
+  // Emails requested through the Android SDK carry the Android API key, which
+  // Firebase strips from links ("apiKey=" empty), so its hosted action page
+  // fails. Requesting them with the web (browser) key keeps the key in the
+  // link. Falls back to the SDK if the REST call fails.
+  static final Uri _oobUri = Uri.https(
+    'identitytoolkit.googleapis.com',
+    '/v1/accounts:sendOobCode',
+    {'key': DefaultFirebaseOptions.web.apiKey},
+  );
+
+  Future<bool> _sendOob(Map<String, String> body) async {
+    try {
+      final res = await http
+          .post(_oobUri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(body))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 200) return true;
+      debugPrint('sendOobCode ${res.statusCode}: ${res.body}');
+    } catch (e) {
+      debugPrint('sendOobCode failed: $e');
+    }
+    return false;
+  }
+
+  Future<void> _sendVerification(User user) async {
+    final idToken = await user.getIdToken();
+    final ok = idToken != null &&
+        await _sendOob({'requestType': 'VERIFY_EMAIL', 'idToken': idToken});
+    if (!ok) await user.sendEmailVerification();
+  }
 
   /// Reloads the user and force-refreshes the ID token so the
   /// `email_verified` claim seen by security rules is up to date.
@@ -41,8 +81,11 @@ class AuthService {
     return false;
   }
 
-  Future<void> resetPassword(String email) =>
-      _auth.sendPasswordResetEmail(email: email.trim().toLowerCase());
+  Future<void> resetPassword(String email) async {
+    final e = email.trim().toLowerCase();
+    final ok = await _sendOob({'requestType': 'PASSWORD_RESET', 'email': e});
+    if (!ok) await _auth.sendPasswordResetEmail(email: e);
+  }
 
   Future<void> signOut() => _auth.signOut();
 }
