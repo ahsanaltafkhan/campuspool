@@ -1,8 +1,15 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/theme/app_theme.dart';
+import '../features/alerts/alerts_screen.dart';
 import '../features/auth/email_verify_screen.dart';
+import '../features/chat/chat_screen.dart';
+import '../features/profile/public_profile_screen.dart';
+import '../features/profile/saved_places_screen.dart';
+import '../models/extras.dart';
 import '../features/auth/onboarding_screen.dart';
 import '../features/auth/welcome_screen.dart';
 import '../features/home/home_shell.dart';
@@ -72,6 +79,26 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/verification/driver', builder: (_, _) => const DriverVerificationScreen()),
       GoRoute(path: '/offer', builder: (_, _) => const OfferRideScreen()),
       GoRoute(path: '/contacts', builder: (_, _) => const TrustedContactsScreen()),
+      GoRoute(path: '/places', builder: (_, _) => const SavedPlacesScreen()),
+      GoRoute(path: '/alerts', builder: (_, _) => const AlertsScreen()),
+      GoRoute(
+        path: '/alerts/new',
+        pageBuilder: (_, s) => CupertinoPage(
+          fullscreenDialog: true,
+          child: AlertEditorScreen(alert: s.extra is RideAlert ? s.extra! as RideAlert : null),
+        ),
+      ),
+      GoRoute(
+        path: '/user/:uid',
+        builder: (_, s) => PublicProfileScreen(uid: s.pathParameters['uid']!),
+      ),
+      GoRoute(
+        path: '/chat/:rideId/:riderId',
+        builder: (_, s) => ChatScreen(
+          rideId: s.pathParameters['rideId']!,
+          riderId: s.pathParameters['riderId']!,
+        ),
+      ),
       GoRoute(
         path: '/ride/:id',
         builder: (_, s) => RideDetailScreen(rideId: s.pathParameters['id']!),
@@ -104,7 +131,31 @@ final routerProvider = Provider<GoRouter>((ref) {
 class _Splash extends StatelessWidget {
   const _Splash();
   @override
-  Widget build(BuildContext context) => const Scaffold(
-        body: Center(child: CircularProgressIndicator.adaptive()),
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Hero(
+                tag: 'app-mark',
+                child: Container(
+                  width: 84,
+                  height: 84,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(20),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF34AADC), AppColors.blue, AppColors.indigo],
+                    ),
+                  ),
+                  child: const Icon(Icons.directions_car_filled_rounded, color: Colors.white, size: 44),
+                ),
+              ),
+              const SizedBox(height: 22),
+              const CupertinoActivityIndicator(),
+            ],
+          ),
+        ),
       );
 }

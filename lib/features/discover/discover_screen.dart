@@ -8,13 +8,18 @@ import 'package:latlong2/latlong.dart';
 
 import '../../core/constants/islamabad_institutes.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/apple.dart';
 import '../../core/widgets/liquid_glass.dart';
+import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/spring_sheet.dart';
 import '../../core/widgets/states.dart';
 import '../../models/institute.dart';
 import '../../models/ride.dart';
+import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
+import '../home/today_card.dart';
 import '../map/osm_map.dart';
+import '../map/place_search_screen.dart';
 import 'ride_card.dart';
 
 class DiscoverScreen extends ConsumerStatefulWidget {
@@ -33,6 +38,16 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     } catch (_) {/* map not ready yet */}
   }
 
+  void _fit(List<LatLng> pts) {
+    try {
+      _map.fitCamera(CameraFit.coordinates(
+        coordinates: pts,
+        padding: EdgeInsets.fromLTRB(50, 190, 50, MediaQuery.sizeOf(context).height * 0.52),
+        maxZoom: 15.5,
+      ));
+    } catch (_) {}
+  }
+
   Future<void> _locateMe() async {
     HapticFeedback.lightImpact();
     final p = await ref.read(locationServiceProvider).currentLatLng();
@@ -44,65 +59,106 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
     _flyTo(p, zoom: 15);
   }
 
+  void _select(Ride r) {
+    final sel = ref.read(selectedRideProvider);
+    if (sel == r.id) {
+      ref.read(selectedRideProvider.notifier).select(null);
+      return;
+    }
+    HapticFeedback.selectionClick();
+    ref.read(selectedRideProvider.notifier).select(r.id);
+    _fit([r.origin.latLng, r.destination.latLng]);
+  }
+
+  Future<void> _searchPickup() async {
+    final p = await PlaceSearchScreen.pick(context, title: 'Pickup near…', showCampuses: false);
+    if (p == null || !mounted) return;
+    ref.read(rideFilterProvider.notifier)
+        .change((f) => f.copyWith(pickup: PlacePreset(p.label, p.lat, p.lng)));
+    _flyTo(p.latLng, zoom: 13.5);
+  }
+
   @override
   Widget build(BuildContext context) {
     final filter = ref.watch(rideFilterProvider);
     final rides = ref.watch(filteredRidesProvider);
     final institutes = ref.watch(institutesProvider).value ?? islamabadInstitutes;
     final me = ref.watch(profileProvider).value;
+    final selectedId = ref.watch(selectedRideProvider);
+    final list = rides.value ?? const <Ride>[];
+    Ride? selected;
+    for (final r in list) {
+      if (r.id == selectedId) selected = r;
+    }
+    final route = selected == null ? null : ref.watch(rideRouteProvider(selected)).value;
     final topPad = MediaQuery.paddingOf(context).top;
+    final tint = context.tint;
 
     return Stack(
       children: [
         Positioned.fill(
           child: FlutterMap(
             mapController: _map,
-            options: const MapOptions(
+            options: MapOptions(
               initialCenter: islamabadCenter,
               initialZoom: 11.6,
               minZoom: 9,
               maxZoom: 18,
+              onTap: (_, _) => ref.read(selectedRideProvider.notifier).select(null),
             ),
             children: [
-              osmTileLayer(),
+              const AppTileLayer(),
               if (filter.pickup != null)
                 CircleLayer(circles: [
                   CircleMarker(
                     point: filter.pickup!.latLng,
                     radius: filter.radiusKm * 1000,
                     useRadiusInMeter: true,
-                    color: AppColors.blue.withValues(alpha: 0.12),
-                    borderColor: AppColors.blue.withValues(alpha: 0.6),
+                    color: tint.withValues(alpha: 0.10),
+                    borderColor: tint.withValues(alpha: 0.6),
                     borderStrokeWidth: 1.5,
+                  ),
+                ]),
+              if (selected != null)
+                PolylineLayer(polylines: [
+                  routePolyline(
+                    route?.points ?? [selected.origin.latLng, selected.destination.latLng],
+                    color: selected.womenOnly ? AppColors.pink : tint,
+                    dashed: route == null || route.estimated,
                   ),
                 ]),
               MarkerLayer(markers: [
                 for (final i in institutes)
                   Marker(
                     point: i.latLng,
-                    width: 30,
-                    height: 30,
+                    width: 26,
+                    height: 26,
                     child: Tooltip(
                       message: i.name,
-                      child: const PinMarker(
-                          color: AppColors.indigo, icon: Icons.school_rounded),
+                      child: const PinMarker(color: AppColors.indigo, icon: Icons.school_rounded),
                     ),
                   ),
-                for (final r in rides.value ?? const <Ride>[])
+                if (selected != null)
                   Marker(
-                    point: r.origin.latLng,
+                    point: selected.destination.latLng,
                     width: 34,
                     height: 34,
-                    child: GestureDetector(
-                      onTap: () => context.push('/ride/${r.id}'),
-                      child: PinMarker(
-                        color: r.womenOnly ? AppColors.pink : AppColors.blue,
-                        icon: Icons.directions_car_rounded,
-                        label: 'Ride from ${r.origin.label}',
-                      ),
-                    ),
+                    child: const PinMarker(color: AppColors.red, icon: Icons.flag_rounded),
                   ),
               ]),
+              ClusterLayer<Ride>(
+                color: tint,
+                items: [for (final r in list) ClusterItem(point: r.origin.latLng, data: r)],
+                markerBuilder: (context, r) => GestureDetector(
+                  onTap: () => _select(r),
+                  child: PinMarker(
+                    color: r.womenOnly ? AppColors.pink : tint,
+                    icon: Icons.directions_car_rounded,
+                    label: 'Ride from ${r.origin.label}',
+                    selected: r.id == selectedId,
+                  ),
+                ),
+              ),
               const OsmAttribution(),
             ],
           ),
@@ -110,7 +166,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
 
         // ---- floating Liquid Glass controls
         Positioned(
-          top: topPad + 10,
+          top: topPad + 8,
           left: 12,
           right: 12,
           child: Column(
@@ -120,29 +176,57 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 children: [
                   Expanded(
                     child: LiquidGlass(
-                      padding: const EdgeInsets.all(4),
-                      borderRadius: BorderRadius.circular(18),
-                      child: CupertinoSlidingSegmentedControl<InstituteScope>(
-                        backgroundColor: Colors.transparent,
-                        groupValue: filter.scope,
-                        children: const {
-                          InstituteScope.mine: Text('My Institute'),
-                          InstituteScope.all: Text('All Verified'),
-                        },
-                        onValueChanged: (v) {
-                          HapticFeedback.selectionClick();
-                          ref
-                              .read(rideFilterProvider.notifier)
-                              .change((f) => f.copyWith(scope: v));
-                        },
+                      onTap: _searchPickup,
+                      semanticLabel: 'Search pickup area',
+                      borderRadius: BorderRadius.circular(16),
+                      padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
+                      child: Row(
+                        children: [
+                          Icon(CupertinoIcons.search, size: 19, color: context.secondaryLabel),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              filter.pickup == null ? 'Where from?' : 'Near ${filter.pickup!.label}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 17,
+                                color: filter.pickup == null ? context.secondaryLabel : null,
+                                fontWeight: filter.pickup == null ? FontWeight.w400 : FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (filter.pickup != null)
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                ref.read(rideFilterProvider.notifier)
+                                    .change((f) => f.copyWith(clearPickup: true));
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                child: Icon(CupertinoIcons.xmark_circle_fill,
+                                    size: 19, color: context.secondaryLabel),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   GlassIconButton(
-                    icon: Icons.add_road_rounded,
+                    icon: CupertinoIcons.bell,
+                    tooltip: 'Ride alerts',
+                    onTap: () {
+                      HapticFeedback.lightImpact();
+                      context.push('/alerts');
+                    },
+                  ),
+                  const SizedBox(width: 8),
+                  GlassIconButton(
+                    icon: CupertinoIcons.add,
                     tooltip: 'Offer a ride',
-                    color: AppColors.blue,
+                    color: tint,
                     onTap: () {
                       HapticFeedback.lightImpact();
                       context.push('/offer');
@@ -151,8 +235,33 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 ],
               ),
               const SizedBox(height: 8),
+              LiquidGlass(
+                padding: const EdgeInsets.all(3),
+                borderRadius: BorderRadius.circular(12),
+                child: CupertinoSlidingSegmentedControl<InstituteScope>(
+                  backgroundColor: Colors.transparent,
+                  groupValue: filter.scope,
+                  children: const {
+                    InstituteScope.mine: Text('My Institute'),
+                    InstituteScope.all: Text('All Verified'),
+                    InstituteScope.women: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.woman_rounded, size: 16, color: AppColors.pink),
+                        Text('Women'),
+                      ],
+                    ),
+                  },
+                  onValueChanged: (v) {
+                    HapticFeedback.selectionClick();
+                    ref.read(selectedRideProvider.notifier).select(null);
+                    ref.read(rideFilterProvider.notifier).change((f) => f.copyWith(scope: v));
+                  },
+                ),
+              ),
+              const SizedBox(height: 8),
               SizedBox(
-                height: 40,
+                height: 38,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
@@ -183,15 +292,18 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
           child: Column(
             children: [
               GlassIconButton(
-                icon: Icons.my_location_rounded,
+                icon: CupertinoIcons.location_fill,
                 tooltip: 'My location',
                 onTap: _locateMe,
               ),
               const SizedBox(height: 8),
               GlassIconButton(
-                icon: Icons.center_focus_strong_rounded,
+                icon: CupertinoIcons.map,
                 tooltip: 'Islamabad overview',
-                onTap: () => _flyTo(islamabadCenter, zoom: 11.6),
+                onTap: () {
+                  ref.read(selectedRideProvider.notifier).select(null);
+                  _flyTo(islamabadCenter, zoom: 11.6);
+                },
               ),
             ],
           ),
@@ -199,16 +311,18 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
 
         // ---- spring ride sheet
         Positioned.fill(
-          top: topPad + 110,
+          top: topPad + 160,
           child: SpringSheet(
-            detents: const [0.16, 0.5, 0.97],
+            detents: const [0.14, 0.5, 0.97],
             initialDetent: 1,
             header: _SheetHeader(rides: rides, institutes: institutes),
             bodyBuilder: (context, controller) => _RideList(
               rides: rides,
               controller: controller,
-              canBook: me?.canBook ?? false,
-              onFocus: (r) => _flyTo(r.origin.latLng, zoom: 14.5),
+              selectedId: selectedId,
+              onShowOnMap: _select,
+              scope: filter.scope,
+              isFemale: me?.isFemale ?? false,
             ),
           ),
         ),
@@ -235,7 +349,7 @@ class _PresetChip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: AppColors.blue,
+              color: context.tint,
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(label,
@@ -248,7 +362,7 @@ class _PresetChip extends StatelessWidget {
       onTap: onTap,
       semanticLabel: 'Pickup near $label',
       borderRadius: BorderRadius.circular(20),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       child: Text(label, style: const TextStyle(fontWeight: FontWeight.w500)),
     );
   }
@@ -268,19 +382,31 @@ class _SheetHeader extends ConsumerWidget {
     final dest = lookupInstitute(institutes, f.destinationInstituteId);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text(
-                count == null ? 'Finding rides…' : '$count ride${count == 1 ? '' : 's'}',
-                style: context.text.titleLarge.tabularFigures,
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                child: Text(
+                  count == null
+                      ? 'Finding rides…'
+                      : f.scope == InstituteScope.women
+                          ? '$count women-only ride${count == 1 ? '' : 's'}'
+                          : '$count ride${count == 1 ? '' : 's'}',
+                  key: ValueKey('$count-${f.scope}'),
+                  style: context.text.headlineSmall.tabularFigures,
+                ),
               ),
               const Spacer(),
               if (f.pickup != null)
-                Text('near ${f.pickup!.label}', style: TextStyle(color: context.secondaryLabel)),
+                Flexible(
+                  child: Text('near ${f.pickup!.label}',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: context.secondaryLabel)),
+                ),
             ],
           ),
           const SizedBox(height: 8),
@@ -289,7 +415,7 @@ class _SheetHeader extends ConsumerWidget {
             child: Row(
               children: [
                 _MenuChip<Duration>(
-                  icon: Icons.schedule_rounded,
+                  icon: CupertinoIcons.clock,
                   label: _windowLabel(f.window),
                   options: {
                     const Duration(hours: 2): 'Next 2 hours',
@@ -327,6 +453,7 @@ class _SheetHeader extends ConsumerWidget {
               ],
             ),
           ),
+          const TodayCard(margin: EdgeInsets.only(top: 10)),
           if (me != null && !me.canBook) ...[
             const SizedBox(height: 8),
             Material(
@@ -339,13 +466,13 @@ class _SheetHeader extends ConsumerWidget {
                   padding: EdgeInsets.all(10),
                   child: Row(
                     children: [
-                      Icon(Icons.shield_outlined, color: AppColors.orange, size: 20),
+                      Icon(CupertinoIcons.shield, color: AppColors.orange, size: 20),
                       SizedBox(width: 8),
                       Expanded(
                         child: Text('Finish verification to book seats',
                             style: TextStyle(fontWeight: FontWeight.w600)),
                       ),
-                      Icon(Icons.chevron_right_rounded),
+                      Icon(CupertinoIcons.chevron_forward, size: 16),
                     ],
                   ),
                 ),
@@ -387,12 +514,22 @@ class _MenuChip<T> extends StatelessWidget {
             onSelected(v);
           },
           itemBuilder: (_) => [
-            for (final e in options.entries)
-              PopupMenuItem<T>(value: e.key, child: Text(e.value)),
+            for (final e in options.entries) PopupMenuItem<T>(value: e.key, child: Text(e.value)),
           ],
-          child: Chip(
-            avatar: Icon(icon, size: 16),
-            label: Text(label, style: const TextStyle().tabularFigures),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(color: context.fill, borderRadius: BorderRadius.circular(20)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 15, color: context.tint),
+                const SizedBox(width: 5),
+                Text(label,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500).tabularFigures),
+                const SizedBox(width: 2),
+                Icon(CupertinoIcons.chevron_down, size: 12, color: context.secondaryLabel),
+              ],
+            ),
           ),
         ),
       );
@@ -402,45 +539,75 @@ class _RideList extends StatelessWidget {
   const _RideList({
     required this.rides,
     required this.controller,
-    required this.canBook,
-    required this.onFocus,
+    required this.selectedId,
+    required this.onShowOnMap,
+    required this.scope,
+    required this.isFemale,
   });
 
   final AsyncValue<List<Ride>> rides;
   final ScrollController controller;
-  final bool canBook;
-  final ValueChanged<Ride> onFocus;
+  final String? selectedId;
+  final ValueChanged<Ride> onShowOnMap;
+  final InstituteScope scope;
+  final bool isFemale;
 
   @override
   Widget build(BuildContext context) {
-    return AsyncView<List<Ride>>(
-      value: rides,
-      loadingMessage: 'Loading rides…',
-      data: (list) {
-        if (list.isEmpty) {
-          return ListView(
-            controller: controller,
-            children: const [
-              SizedBox(height: 24),
-              EmptyView(
-                icon: Icons.directions_car_outlined,
-                title: 'No rides match',
-                message: 'Try a wider time window, another sector, or All Verified institutes.',
-              ),
-            ],
+    if (rides.isLoading && !rides.hasValue) {
+      return RideListSkeleton(controller: controller, padding: const EdgeInsets.fromLTRB(12, 8, 12, 24));
+    }
+    if (rides.hasError && !rides.hasValue) {
+      return ListView(
+        controller: controller,
+        children: [ErrorView(error: rides.error!)],
+      );
+    }
+    final list = rides.value ?? const <Ride>[];
+    if (list.isEmpty) {
+      final women = scope == InstituteScope.women;
+      return ListView(
+        controller: controller,
+        children: [
+          const SizedBox(height: 16),
+          EmptyView(
+            icon: women ? Icons.woman_rounded : CupertinoIcons.car_detailed,
+            title: women ? 'No women-only rides yet' : 'No rides yet',
+            message: women && !isFemale
+                ? 'Women-only rides are offered by verified female drivers for female riders.'
+                : 'Create an alert and we\'ll notify you the moment a matching ride is posted.',
+            action: FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size(220, 48)),
+              onPressed: () => context.push('/alerts/new'),
+              icon: const Icon(CupertinoIcons.bell_fill, size: 18),
+              label: const Text('Create ride alert'),
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView.separated(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 110),
+      itemCount: list.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, i) {
+        if (i == list.length) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('Tip: long-press a ride to request a seat instantly.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: context.secondaryLabel, fontSize: 12.5)),
           );
         }
-        return ListView.separated(
-          controller: controller,
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 10),
-          itemBuilder: (context, i) => GestureDetector(
-            onLongPress: () {
-              HapticFeedback.lightImpact();
-              onFocus(list[i]);
-            },
-            child: RideCard(ride: list[i]),
+        final r = list[i];
+        return EntranceFade(
+          key: ValueKey(r.id),
+          index: i,
+          child: RideCard(
+            ride: r,
+            selected: r.id == selectedId,
+            onShowOnMap: () => onShowOnMap(r),
           ),
         );
       },

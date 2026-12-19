@@ -6,7 +6,8 @@ import {
   initializeTestEnvironment, assertFails, assertSucceeds,
 } from '@firebase/rules-unit-testing';
 import {
-  doc, getDoc, setDoc, updateDoc, writeBatch, Timestamp, serverTimestamp,
+  doc, getDoc, setDoc, updateDoc, addDoc, collection, query, where, getDocs,
+  writeBatch, Timestamp, serverTimestamp,
 } from 'firebase/firestore';
 
 let env;
@@ -46,11 +47,12 @@ beforeEach(async () => {
   });
 });
 
-function bookBatch(db, uid, name, seats, available, { pin = '4821', newAvailable } = {}) {
+function bookBatch(db, uid, name, seats, available, { pin = '4821', newAvailable, extra = {} } = {}) {
   const b = writeBatch(db);
   b.set(doc(db, `rides/r1/bookings/${uid}`), {
     rideId: 'r1', riderId: uid, driverId: 'driver', riderName: name, riderInstituteId: 'fast-isb',
     riderBadges: [], seats, status: 'requested', pinAttempts: 0, createdAt: serverTimestamp(),
+    ...extra,
   });
   b.set(doc(db, `rides/r1/bookings/${uid}/secret/pin`), { pin, riderId: uid });
   b.update(doc(db, 'rides/r1'), { seatsAvailable: newAvailable ?? available - seats, seatTxRider: uid });
@@ -129,4 +131,64 @@ test('rider cancel releases exactly their seats', async () => {
   b.update(doc(db, 'rides/r1/bookings/rider'), { status: 'cancelled', cancelledAt: serverTimestamp() });
   b.update(doc(db, 'rides/r1'), { seatsAvailable: 3, seatTxRider: 'rider' });
   await assertSucceeds(b.commit());
+});
+
+// ---------------------------------------------------------------- v1.1
+
+test('rider can offer their own price only within 60%–150%', async () => {
+  const ok = { offerFare: 120, counterFare: null, farePerSeat: 150, rideFrom: 'G-11', rideTo: 'FAST',
+    pickup: { label: 'G-10 Markaz', lat: 33.67, lng: 73.01 } };
+  await assertFails(bookBatch(ctx('rider'), 'rider', 'Ria', 1, 3, { extra: { ...ok, offerFare: 50 } }));
+  await assertFails(bookBatch(ctx('rider'), 'rider', 'Ria', 1, 3, { extra: { ...ok, farePerSeat: 10 } }));
+  await assertSucceeds(bookBatch(ctx('rider'), 'rider', 'Ria', 1, 3, { extra: ok }));
+});
+
+test('driver counter-offers in band; rider can accept exactly the counter', async () => {
+  await assertSucceeds(bookBatch(ctx('rider'), 'rider', 'Ria', 1, 3, { extra: { offerFare: 100 } }));
+  const drv = doc(ctx('driver'), 'rides/r1/bookings/rider');
+  await assertFails(updateDoc(drv, { counterFare: 400 }));
+  await assertSucceeds(updateDoc(drv, { counterFare: 130 }));
+  const rid = doc(ctx('rider'), 'rides/r1/bookings/rider');
+  await assertFails(updateDoc(rid, { offerFare: 90 }));
+  await assertSucceeds(updateDoc(rid, { offerFare: 130 }));
+  // another rider cannot touch it
+  await assertFails(updateDoc(doc(ctx('rider2'), 'rides/r1/bookings/rider'), { offerFare: 130 }));
+});
+
+test('chat: only rider and driver can read and write', async () => {
+  await assertSucceeds(bookBatch(ctx('rider'), 'rider', 'Ria', 1, 3));
+  const msg = (uid) => ({ fromUid: uid, text: 'At the gate', createdAt: serverTimestamp() });
+  await assertSucceeds(addDoc(collection(ctx('rider'), 'rides/r1/bookings/rider/messages'), msg('rider')));
+  await assertSucceeds(addDoc(collection(ctx('driver'), 'rides/r1/bookings/rider/messages'), msg('driver')));
+  await assertFails(addDoc(collection(ctx('rider2'), 'rides/r1/bookings/rider/messages'), msg('rider2')));
+  await assertFails(getDocs(collection(ctx('rider2'), 'rides/r1/bookings/rider/messages')));
+  // can't impersonate the other side
+  await assertFails(addDoc(collection(ctx('rider'), 'rides/r1/bookings/rider/messages'), msg('driver')));
+});
+
+test('ride alerts are private to their owner', async () => {
+  const a = { uid: 'rider', label: 'G-10 → FAST', fromLabel: 'G-10', fromLat: 33.67, fromLng: 73.01,
+    toLabel: null, toLat: null, toLng: null, fromRadiusKm: 3, toRadiusKm: 3, days: [1, 2, 3, 4, 5],
+    afterMinutes: 390, beforeMinutes: 510, womenOnly: false, active: true, updatedAt: serverTimestamp() };
+  await assertSucceeds(setDoc(doc(ctx('rider'), 'alerts/a1'), a));
+  await assertFails(setDoc(doc(ctx('rider2'), 'alerts/a2'), a));
+  await assertFails(getDoc(doc(ctx('rider2'), 'alerts/a1')));
+  await assertSucceeds(getDocs(query(collection(ctx('rider'), 'alerts'), where('uid', '==', 'rider'))));
+});
+
+test('inbox messages may carry a kind', async () => {
+  await assertSucceeds(addDoc(collection(ctx('rider'), 'users/driver/inbox'), {
+    fromUid: 'rider', title: 'Hi', body: 'msg', rideId: 'r1', kind: 'chat', read: false, createdAt: serverTimestamp(),
+  }));
+});
+
+test('verified driver can post a ride with a stored road route', async () => {
+  const base = {
+    driverId: 'driver', driverName: 'Dee', driverInstituteId: 'fast-isb', vehicle,
+    status: 'open', seatsTotal: 3, seatsAvailable: 3, farePerSeat: 150,
+    womenOnly: false, myInstituteOnly: false, departureAt: Timestamp.fromMillis(Date.now() + 3600e3),
+  };
+  await assertSucceeds(setDoc(doc(ctx('driver'), 'rides/r9'),
+    { ...base, routePolyline: 'abc', routeMeters: 12000, routeSeconds: 1500 }));
+  await assertFails(setDoc(doc(ctx('driver'), 'rides/r10'), { ...base, alertsProcessed: true }));
 });

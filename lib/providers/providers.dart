@@ -13,6 +13,7 @@ import '../models/verification.dart';
 import '../services/auth_service.dart';
 import '../services/location_service.dart';
 import '../services/notification_service.dart';
+import '../services/push_relay.dart';
 import '../services/ride_repository.dart';
 import '../services/safety_service.dart';
 import '../services/storage_service.dart';
@@ -28,7 +29,9 @@ final storageServiceProvider = Provider((_) => StorageService());
 final verificationServiceProvider = Provider(
   (ref) => VerificationService(ref.watch(firestoreProvider), ref.watch(storageServiceProvider)),
 );
-final rideRepoProvider = Provider((ref) => RideRepository(ref.watch(firestoreProvider)));
+final pushRelayProvider = Provider((_) => PushRelay());
+final rideRepoProvider = Provider(
+    (ref) => RideRepository(ref.watch(firestoreProvider), ref.watch(pushRelayProvider)));
 final locationServiceProvider =
     Provider((_) => LocationService(FirebaseDatabase.instance));
 final safetyServiceProvider = Provider((ref) => SafetyService(ref.watch(firestoreProvider)));
@@ -82,7 +85,8 @@ final trustedContactsProvider = StreamProvider.autoDispose<List<TrustedContact>>
 
 // -------------------------------------------------------------------- rides
 
-enum InstituteScope { mine, all }
+/// Discover tabs: my institute, all verified institutes, women-only rides.
+enum InstituteScope { mine, all, women }
 
 class RideFilter {
   const RideFilter({
@@ -149,6 +153,7 @@ final filteredRidesProvider = Provider<AsyncValue<List<Ride>>>((ref) {
       if (me != null && r.driverId == me.uid) return false;
       if (r.seatsAvailable < f.seatsNeeded) return false;
       if (r.departureAt.isAfter(until)) return false;
+      if (f.scope == InstituteScope.women && !r.womenOnly) return false;
       if (f.scope == InstituteScope.mine &&
           (me?.instituteId == null || r.driverInstituteId != me!.instituteId)) {
         return false;

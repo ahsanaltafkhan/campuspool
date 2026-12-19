@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,9 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/swipe_card.dart';
 import '../../core/widgets/verification_badges.dart';
 import '../../models/ride.dart';
+import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
+import '../../services/route_service.dart';
 
 /// Driver console: accept/decline requests (swipe), verify boarding PINs,
 /// start / complete / cancel the ride.
@@ -61,6 +64,57 @@ class _ManageBody extends ConsumerWidget {
       HapticFeedback.heavyImpact();
       if (context.mounted) showSnack(context, friendlyError(e), error: true);
     }
+  }
+
+  Future<void> _counter(BuildContext context, WidgetRef ref, Booking b) async {
+    var fare = b.offerFare ?? ride.farePerSeat;
+    final chosen = await showModalBottomSheet<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Counter-offer to ${b.riderName.split(' ').first}', style: ctx.text.headlineSmall),
+                const SizedBox(height: 4),
+                Text(
+                  b.offerFare != null
+                      ? 'They offered ${formatPkr(b.offerFare!)}/seat · listed ${formatPkr(ride.farePerSeat)}'
+                      : 'Listed at ${formatPkr(ride.farePerSeat)}/seat',
+                  style: TextStyle(color: ctx.secondaryLabel).tabularFigures,
+                ),
+                const SizedBox(height: 18),
+                Text('${formatPkr(fare)} per seat',
+                    textAlign: TextAlign.center,
+                    style: ctx.text.headlineMedium.tabularFigures.copyWith(color: ctx.tint)),
+                CupertinoSlider(
+                  value: fare.toDouble(),
+                  min: ride.minOffer.toDouble(),
+                  max: ride.maxOffer.toDouble(),
+                  divisions: ((ride.maxOffer - ride.minOffer) / 10).round().clamp(1, 500),
+                  onChanged: (v) {
+                    final next = (v / 10).round() * 10;
+                    if (next != fare) HapticFeedback.selectionClick();
+                    set(() => fare = next);
+                  },
+                ),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, fare),
+                  child: Text('Send counter-offer · ${formatPkr(fare)}', style: const TextStyle().tabularFigures),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (chosen == null || !context.mounted) return;
+    await _guard(context, () => ref.read(rideRepoProvider).counterOffer(ride, b, chosen),
+        'Counter-offer sent');
   }
 
   Future<void> _openPin(BuildContext context, WidgetRef ref, Booking b) async {
@@ -120,13 +174,21 @@ class _ManageBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final repo = ref.read(rideRepoProvider);
-    final requested = bookings.where((b) => b.status == BookingStatus.requested).toList();
+    final route = ref.watch(rideRouteProvider(ride)).value;
+    final requested = bookings.where((b) => b.status == BookingStatus.requested).toList()
+      // Best offers first, then earliest request.
+      ..sort((a, b) {
+        final c = b.agreedFare(ride.farePerSeat).compareTo(a.agreedFare(ride.farePerSeat));
+        if (c != 0) return c;
+        return (a.createdAt ?? DateTime(0)).compareTo(b.createdAt ?? DateTime(0));
+      });
     final accepted = bookings.where((b) => b.status == BookingStatus.accepted).toList();
     final boarded = bookings
         .where((b) => b.status == BookingStatus.boarded || b.status == BookingStatus.completed)
         .toList();
     final seatsTaken = ride.seatsTotal - ride.seatsAvailable;
-    final earnings = boarded.fold<int>(0, (s, b) => s + b.seats * ride.farePerSeat);
+    final earnings =
+        boarded.fold<int>(0, (s, b) => s + b.seats * b.agreedFare(ride.farePerSeat));
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
@@ -159,7 +221,7 @@ class _ManageBody extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         _Header('Requests', requested.length,
-            hint: requested.isEmpty ? null : 'Swipe right to accept, left to decline'),
+            hint: requested.isEmpty ? null : 'Best offers first · swipe → accept, ← decline'),
         if (requested.isEmpty)
           const _Muted('No pending requests yet.')
         else
@@ -171,21 +233,35 @@ class _ManageBody extends ConsumerWidget {
                 onSwipeLeft: () => _guard(context, () => repo.rejectBooking(ride, b), 'Declined — seats released'),
                 child: _RiderTile(
                   booking: b,
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Decline',
-                        icon: const Icon(Icons.close_rounded, color: AppColors.red),
-                        onPressed: () => _guard(context, () => repo.rejectBooking(ride, b)),
+                  ride: ride,
+                  route: route,
+                  actions: [
+                    if (ride.maxOffer > ride.minOffer)
+                      _TileAction(
+                        icon: Icons.local_offer_rounded,
+                        label: 'Counter',
+                        color: AppColors.orange,
+                        onTap: () => _counter(context, ref, b),
                       ),
-                      IconButton(
-                        tooltip: 'Accept',
-                        icon: const Icon(Icons.check_rounded, color: AppColors.green),
-                        onPressed: () => _guard(context, () => repo.acceptBooking(ride, b)),
-                      ),
-                    ],
-                  ),
+                    _TileAction(
+                      icon: CupertinoIcons.chat_bubble_fill,
+                      label: 'Chat',
+                      color: AppColors.blue,
+                      onTap: () => context.push('/chat/${ride.id}/${b.riderId}'),
+                    ),
+                    _TileAction(
+                      icon: CupertinoIcons.xmark,
+                      label: 'Decline',
+                      color: AppColors.red,
+                      onTap: () => _guard(context, () => repo.rejectBooking(ride, b), 'Declined — seats released'),
+                    ),
+                    _TileAction(
+                      icon: CupertinoIcons.checkmark_alt,
+                      label: 'Accept',
+                      color: AppColors.green,
+                      onTap: () => _guard(context, () => repo.acceptBooking(ride, b), 'Accepted ${b.riderName}'),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -199,23 +275,31 @@ class _ManageBody extends ConsumerWidget {
               padding: const EdgeInsets.only(bottom: 10),
               child: _RiderTile(
                 booking: b,
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (ride.status == RideStatus.active)
-                      IconButton(
-                        tooltip: 'Mark no-show',
-                        icon: const Icon(Icons.person_off_outlined),
-                        onPressed: () => _guard(context, () => repo.markNoShow(ride, b)),
-                      ),
-                    FilledButton.tonal(
-                      onPressed: b.pinAttempts >= AppConfig.maxPinAttempts
-                          ? null
-                          : () => _openPin(context, ref, b),
-                      child: const Text('Enter PIN'),
+                ride: ride,
+                route: route,
+                actions: [
+                  _TileAction(
+                    icon: CupertinoIcons.chat_bubble_fill,
+                    label: 'Chat',
+                    color: AppColors.blue,
+                    onTap: () => context.push('/chat/${ride.id}/${b.riderId}'),
+                  ),
+                  if (ride.status == RideStatus.active)
+                    _TileAction(
+                      icon: Icons.person_off_rounded,
+                      label: 'No-show',
+                      color: AppColors.gray,
+                      onTap: () => _guard(context, () => repo.markNoShow(ride, b)),
                     ),
-                  ],
-                ),
+                  _TileAction(
+                    icon: Icons.pin_rounded,
+                    label: 'Enter PIN',
+                    color: AppColors.green,
+                    onTap: b.pinAttempts >= AppConfig.maxPinAttempts
+                        ? null
+                        : () => _openPin(context, ref, b),
+                  ),
+                ],
               ),
             ),
         const SizedBox(height: 10),
@@ -228,7 +312,10 @@ class _ManageBody extends ConsumerWidget {
               padding: const EdgeInsets.only(bottom: 10),
               child: _RiderTile(
                 booking: b,
-                trailing: const Icon(Icons.verified_rounded, color: AppColors.green),
+                ride: ride,
+                route: route,
+                actions: const [],
+                trailing: const Icon(CupertinoIcons.checkmark_seal_fill, color: AppColors.green),
               ),
             ),
         const SizedBox(height: 20),
@@ -290,39 +377,151 @@ class _ManageBody extends ConsumerWidget {
 }
 
 class _RiderTile extends ConsumerWidget {
-  const _RiderTile({required this.booking, required this.trailing});
+  const _RiderTile({
+    required this.booking,
+    required this.ride,
+    required this.route,
+    required this.actions,
+    this.trailing,
+  });
   final Booking booking;
-  final Widget trailing;
+  final Ride ride;
+  final RoadRoute? route;
+  final List<_TileAction> actions;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final institutes = ref.watch(institutesProvider).value ?? const [];
     final inst = lookupInstitute(institutes, booking.riderInstituteId);
+    final rating = ref.watch(ratingSummaryProvider(booking.riderId)).value;
+    final offer = booking.offerFare;
+    final detour = booking.pickup == null
+        ? null
+        : distanceToRoute(booking.pickup!.latLng,
+            route?.points ?? [ride.origin.latLng, ride.destination.latLng]);
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            CircleAvatar(child: Text(booking.riderName.isEmpty ? '?' : booking.riderName[0])),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          InkWell(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              context.push('/user/${booking.riderId}');
+            },
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(booking.riderName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text('${inst?.shortName ?? ''} · ${booking.seats} seat(s)',
-                      style: TextStyle(color: context.secondaryLabel, fontSize: 12.5)),
-                  const SizedBox(height: 4),
-                  VerificationBadges.approvedKeys(booking.riderBadges),
+                  CircleAvatar(
+                    backgroundColor: context.tint.withValues(alpha: 0.15),
+                    child: Text(booking.riderName.isEmpty ? '?' : booking.riderName[0],
+                        style: TextStyle(color: context.tint, fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(booking.riderName,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(CupertinoIcons.chevron_forward, size: 14, color: context.tertiaryLabel),
+                          ],
+                        ),
+                        Text(
+                          [
+                            inst?.shortName,
+                            '${booking.seats} seat${booking.seats == 1 ? '' : 's'}',
+                            if (rating != null && rating.count > 0)
+                              '★ ${rating.average.toStringAsFixed(1)} (${rating.count})'
+                            else
+                              'New rider',
+                          ].whereType<String>().join(' · '),
+                          style: TextStyle(color: context.secondaryLabel, fontSize: 13).tabularFigures,
+                        ),
+                        if (booking.pickup != null)
+                          Text(
+                            'Pickup: ${booking.pickup!.label}'
+                            '${detour == null ? '' : ' · ${formatDistance(detour)} off route'}',
+                            style: TextStyle(
+                              color: detour != null && detour > 1500 ? AppColors.orange : context.secondaryLabel,
+                              fontSize: 13,
+                            ).tabularFigures,
+                          ),
+                        const SizedBox(height: 4),
+                        VerificationBadges.approvedKeys(booking.riderBadges),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(formatPkr(booking.agreedFare(ride.farePerSeat)),
+                          style: context.text.titleMedium.tabularFigures.copyWith(
+                              color: offer != null ? AppColors.orange : null)),
+                      Text(offer != null ? 'their offer' : 'per seat',
+                          style: TextStyle(color: context.secondaryLabel, fontSize: 11)),
+                      if (booking.counterFare != null && booking.hasCounter)
+                        Text('you: ${formatPkr(booking.counterFare!)}',
+                            style: TextStyle(color: context.tint, fontSize: 11).tabularFigures),
+                      ?trailing,
+                    ],
+                  ),
                 ],
               ),
             ),
-            trailing,
+          ),
+          if (actions.isNotEmpty) ...[
+            Divider(height: 0.5, color: context.separator),
+            Row(
+              children: [
+                for (final a in actions) Expanded(child: a),
+              ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
+}
+
+class _TileAction extends StatelessWidget {
+  const _TileAction({required this.icon, required this.label, required this.color, required this.onTap});
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap == null
+            ? null
+            : () {
+                HapticFeedback.selectionClick();
+                onTap!();
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Column(
+            children: [
+              Icon(icon, size: 20, color: onTap == null ? context.tertiaryLabel : color),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: onTap == null ? context.tertiaryLabel : color)),
+            ],
+          ),
+        ),
+      );
 }
 
 class _Stat extends StatelessWidget {

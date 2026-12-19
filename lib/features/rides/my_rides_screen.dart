@@ -6,10 +6,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/apple.dart';
+import '../../core/widgets/skeleton.dart';
 import '../../core/widgets/states.dart';
 import '../../models/ride.dart';
 import '../../providers/providers.dart';
 import '../discover/ride_card.dart';
+import '../home/today_card.dart';
 
 class MyRidesScreen extends ConsumerStatefulWidget {
   const MyRidesScreen({super.key});
@@ -23,19 +26,23 @@ class _MyRidesScreenState extends ConsumerState<MyRidesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Text('My Rides', style: context.text.headlineMedium),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+    return LargeTitlePage(
+      title: 'My Rides',
+      trailing: IconButton(
+        tooltip: 'Offer a ride',
+        icon: const Icon(CupertinoIcons.add_circled),
+        onPressed: () => context.push('/offer'),
+      ),
+      onRefresh: () async {
+        ref.invalidate(myBookingsProvider);
+        ref.invalidate(myDrivenRidesProvider);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      },
+      slivers: [
+        const SliverToBoxAdapter(child: TodayCard()),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: SizedBox(
               width: double.infinity,
               child: CupertinoSlidingSegmentedControl<bool>(
@@ -48,10 +55,10 @@ class _MyRidesScreenState extends ConsumerState<MyRidesScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          Expanded(child: _asDriver ? const _DriverList() : const _RiderList()),
-        ],
-      ),
+        ),
+        _asDriver ? const _DriverList() : const _RiderList(),
+        const SliverToBoxAdapter(child: SizedBox(height: 110)),
+      ],
     );
   }
 }
@@ -61,28 +68,46 @@ class _RiderList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return AsyncView<List<Booking>>(
-      value: ref.watch(myBookingsProvider),
-      onRetry: () => ref.invalidate(myBookingsProvider),
-      data: (list) {
-        if (list.isEmpty) {
-          return EmptyView(
-            icon: Icons.event_seat_outlined,
-            title: 'No bookings yet',
-            message: 'Find a verified ride on the Discover map.',
-            action: FilledButton(
-              onPressed: () => ref.read(homeTabProvider.notifier).select(0),
-              child: const Text('Discover rides'),
-            ),
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 10),
-          itemBuilder: (context, i) => _BookingRow(booking: list[i]),
-        );
-      },
+    final bookings = ref.watch(myBookingsProvider);
+    if (bookings.isLoading && !bookings.hasValue) {
+      return const SliverToBoxAdapter(child: RideListSkeleton(count: 3));
+    }
+    if (bookings.hasError && !bookings.hasValue) {
+      return SliverToBoxAdapter(
+        child: ErrorView(error: bookings.error!, onRetry: () => ref.invalidate(myBookingsProvider)),
+      );
+    }
+    final list = bookings.value ?? const <Booking>[];
+    if (list.isEmpty) {
+      return SliverToBoxAdapter(
+        child: EmptyView(
+          icon: Icons.event_seat_outlined,
+          title: 'No bookings yet',
+          message: 'Find a verified ride on the map, or create an alert for your daily route.',
+          action: Column(
+            children: [
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(220, 48)),
+                onPressed: () => ref.read(homeTabProvider.notifier).select(0),
+                child: const Text('Discover rides'),
+              ),
+              CupertinoButton(
+                onPressed: () => context.push('/alerts/new'),
+                child: const Text('Create a ride alert'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList.separated(
+        itemCount: list.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
+        itemBuilder: (context, i) =>
+            EntranceFade(index: i, child: _BookingRow(booking: list[i])),
+      ),
     );
   }
 }
@@ -94,44 +119,34 @@ class _BookingRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ride = ref.watch(rideProvider(booking.rideId)).value;
-    if (ride == null) {
-      return const Card(child: SizedBox(height: 90, child: LoadingView()));
-    }
+    if (ride == null) return const Shimmer(child: RideCardSkeleton());
+    final (label, color) = switch (booking.status) {
+      BookingStatus.requested => (booking.hasCounter ? 'COUNTER-OFFER' : 'REQUESTED', AppColors.orange),
+      BookingStatus.accepted => ('CONFIRMED', AppColors.green),
+      BookingStatus.boarded => ('ON BOARD', AppColors.blue),
+      BookingStatus.completed => ('COMPLETED', AppColors.green),
+      BookingStatus.rejected => ('DECLINED', AppColors.gray),
+      BookingStatus.cancelled => ('CANCELLED', AppColors.gray),
+      BookingStatus.noShow => ('NO-SHOW', AppColors.red),
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 4),
-          child: Text(
-            _label(booking.status),
-            style: TextStyle(
-              color: _color(booking.status),
-              fontWeight: FontWeight.w700,
-              fontSize: 12.5,
-            ),
+          padding: const EdgeInsets.only(left: 4, bottom: 5),
+          child: Row(
+            children: [
+              Pill(label, color: color),
+              const Spacer(),
+              Text('${formatPkr(booking.agreedFare(ride.farePerSeat) * booking.seats)} · ${booking.seats} seat${booking.seats == 1 ? '' : 's'}',
+                  style: TextStyle(color: context.secondaryLabel, fontSize: 12.5).tabularFigures),
+            ],
           ),
         ),
-        RideCard(ride: ride),
+        RideCard(ride: ride, quickBook: false),
       ],
     );
   }
-
-  static String _label(BookingStatus s) => switch (s) {
-        BookingStatus.requested => 'REQUESTED',
-        BookingStatus.accepted => 'CONFIRMED',
-        BookingStatus.boarded => 'ON BOARD',
-        BookingStatus.completed => 'COMPLETED',
-        BookingStatus.rejected => 'DECLINED',
-        BookingStatus.cancelled => 'CANCELLED',
-        BookingStatus.noShow => 'NO-SHOW',
-      };
-
-  static Color _color(BookingStatus s) => switch (s) {
-        BookingStatus.accepted || BookingStatus.completed => AppColors.green,
-        BookingStatus.boarded => AppColors.blue,
-        BookingStatus.requested => AppColors.orange,
-        _ => Colors.grey,
-      };
 }
 
 class _DriverList extends ConsumerWidget {
@@ -140,52 +155,66 @@ class _DriverList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final me = ref.watch(profileProvider).value;
-    return AsyncView<List<Ride>>(
-      value: ref.watch(myDrivenRidesProvider),
-      onRetry: () => ref.invalidate(myDrivenRidesProvider),
-      data: (list) {
-        if (list.isEmpty) {
-          return EmptyView(
-            icon: Icons.directions_car_outlined,
-            title: 'You haven\'t offered rides',
-            message: me?.canDrive == true
-                ? 'Share your empty seats and split fuel costs.'
-                : 'Get License ✓ and Vehicle ✓ verified to start offering rides.',
-            action: FilledButton(
-              onPressed: () => context.push(me?.canDrive == true ? '/offer' : '/verification'),
-              child: Text(me?.canDrive == true ? 'Offer a ride' : 'Driver verification'),
-            ),
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.all(16),
-          itemCount: list.length,
-          separatorBuilder: (_, _) => const SizedBox(height: 10),
-          itemBuilder: (context, i) {
-            final r = list[i];
-            return Column(
+    final rides = ref.watch(myDrivenRidesProvider);
+    if (rides.isLoading && !rides.hasValue) {
+      return const SliverToBoxAdapter(child: RideListSkeleton(count: 3));
+    }
+    final list = rides.value ?? const <Ride>[];
+    if (list.isEmpty) {
+      return SliverToBoxAdapter(
+        child: EmptyView(
+          icon: CupertinoIcons.car_detailed,
+          title: 'You haven\'t offered rides',
+          message: me?.canDrive == true
+              ? 'Share your empty seats and split fuel costs.'
+              : 'Get License ✓ and Vehicle ✓ verified to start offering rides.',
+          action: FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(220, 48)),
+            onPressed: () => context.push(me?.canDrive == true ? '/offer' : '/verification'),
+            child: Text(me?.canDrive == true ? 'Offer a ride' : 'Driver verification'),
+          ),
+        ),
+      );
+    }
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      sliver: SliverList.separated(
+        itemCount: list.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
+        itemBuilder: (context, i) {
+          final r = list[i];
+          final color = switch (r.status) {
+            RideStatus.open => AppColors.blue,
+            RideStatus.active => AppColors.green,
+            RideStatus.completed => AppColors.gray,
+            RideStatus.cancelled => AppColors.red,
+          };
+          return EntranceFade(
+            index: i,
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(left: 4, bottom: 4),
-                  child: Text(
-                    '${r.status.name.toUpperCase()} · ${r.seatsTotal - r.seatsAvailable}/${r.seatsTotal} seats held · ${formatPkr(r.farePerSeat)}',
-                    style: TextStyle(
-                      color: context.secondaryLabel,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                    ).tabularFigures,
+                  padding: const EdgeInsets.only(left: 4, bottom: 5),
+                  child: Row(
+                    children: [
+                      Pill(r.status.name.toUpperCase(), color: color),
+                      const Spacer(),
+                      Text('${r.seatsTotal - r.seatsAvailable}/${r.seatsTotal} seats held',
+                          style: TextStyle(color: context.secondaryLabel, fontSize: 12.5).tabularFigures),
+                    ],
                   ),
                 ),
                 RideCard(
                   ride: r,
+                  quickBook: false,
                   onTap: () => context.push('/ride/${r.id}/manage'),
                 ),
               ],
-            );
-          },
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 }

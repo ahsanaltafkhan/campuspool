@@ -2,8 +2,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
-import 'package:latlong2/latlong.dart';
 
 import '../../core/constants/islamabad_institutes.dart';
 import '../../core/theme/app_theme.dart';
@@ -11,10 +11,12 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/verification_badges.dart';
 import '../../models/app_user.dart';
-import '../../models/institute.dart';
 import '../../models/ride.dart';
+import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
-import '../map/map_picker_screen.dart';
+import '../../services/route_service.dart';
+import '../map/osm_map.dart';
+import '../map/place_search_screen.dart';
 
 class OfferRideScreen extends ConsumerStatefulWidget {
   const OfferRideScreen({super.key});
@@ -25,7 +27,9 @@ class OfferRideScreen extends ConsumerStatefulWidget {
 
 class _OfferRideScreenState extends ConsumerState<OfferRideScreen> {
   Place? _origin;
-  Institute? _dest;
+  Place? _dest;
+  RoadRoute? _route;
+  bool _routing = false;
   DateTime _departure = _roundUp(DateTime.now().add(const Duration(minutes: 45)));
   int _seats = 3;
   int _fare = 150;
@@ -44,11 +48,23 @@ class _OfferRideScreenState extends ConsumerState<OfferRideScreen> {
     super.dispose();
   }
 
+  Future<void> _updateRoute() async {
+    if (_origin == null || _dest == null) return;
+    setState(() => _routing = true);
+    final r = await ref.read(routeServiceProvider).route(_origin!.latLng, _dest!.latLng);
+    if (!mounted) return;
+    setState(() {
+      _route = r;
+      _routing = false;
+    });
+    _suggestFare();
+  }
+
   void _suggestFare() {
     if (_fareEdited || _origin == null || _dest == null) return;
     // Fuel split heuristic: ~Rs 30/km for the car (fuel + wear), shared
-    // between driver and riders, rounded to Rs 10.
-    final km = metersBetween(_origin!.latLng, _dest!.latLng) * 1.3 / 1000;
+    // between driver and riders, rounded to Rs 10. Uses the road distance.
+    final km = (_route?.meters ?? metersBetween(_origin!.latLng, _dest!.latLng) * 1.3) / 1000;
     final perSeat = (km * 30 / (_seats + 1) / 10).ceil() * 10;
     setState(() => _fare = perSeat.clamp(50, 2000));
   }
@@ -92,66 +108,17 @@ class _OfferRideScreenState extends ConsumerState<OfferRideScreen> {
   }
 
   Future<void> _chooseOrigin() async {
-    final choice = await showModalBottomSheet<Object>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.my_location_rounded),
-              title: const Text('Use my current location'),
-              onTap: () => Navigator.pop(ctx, 'gps'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.pin_drop_rounded),
-              title: const Text('Drop a pin on the map'),
-              onTap: () => Navigator.pop(ctx, 'map'),
-            ),
-            const Divider(),
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final p in pickupPresets)
-                    ActionChip(label: Text(p.label), onPressed: () => Navigator.pop(ctx, p)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    if (choice is PlacePreset) {
-      setState(() => _origin = Place(label: choice.label, lat: choice.lat, lng: choice.lng));
-    } else if (choice == 'gps') {
-      final p = await ref.read(locationServiceProvider).currentLatLng();
-      if (!mounted) return;
-      if (p == null) return showSnack(context, 'Couldn\'t get your location.');
-      setState(() => _origin = Place(label: _nearestLabel(p), lat: p.latitude, lng: p.longitude));
-    } else if (choice == 'map') {
-      final p = await MapPickerScreen.pick(context, initial: _origin?.latLng);
-      if (p == null || !mounted) return;
-      setState(() => _origin = Place(label: _nearestLabel(p), lat: p.latitude, lng: p.longitude));
-    }
-    _suggestFare();
+    final p = await PlaceSearchScreen.pick(context, title: 'Pickup point', showCampuses: false);
+    if (p == null || !mounted) return;
+    setState(() => _origin = p);
+    _updateRoute();
   }
 
-  String _nearestLabel(LatLng p) {
-    PlacePreset? best;
-    var bestD = double.infinity;
-    for (final s in pickupPresets) {
-      final d = metersBetween(p, s.latLng);
-      if (d < bestD) {
-        bestD = d;
-        best = s;
-      }
-    }
-    return bestD < 2500 ? 'Near ${best!.label}' : 'Pinned location';
+  Future<void> _chooseDest() async {
+    final p = await PlaceSearchScreen.pick(context, title: 'Destination');
+    if (p == null || !mounted) return;
+    setState(() => _dest = p);
+    _updateRoute();
   }
 
   Future<void> _submit(AppUser me) async {
@@ -164,18 +131,14 @@ class _OfferRideScreenState extends ConsumerState<OfferRideScreen> {
       final id = await ref.read(rideRepoProvider).postRide(
             driver: me,
             origin: _origin!,
-            destination: Place(
-              label: '${_dest!.shortName} · ${_dest!.campus}',
-              lat: _dest!.lat,
-              lng: _dest!.lng,
-              instituteId: _dest!.id,
-            ),
+            destination: _dest!,
             departureAt: _departure,
             seats: _seats,
             farePerSeat: _fare,
             womenOnly: _womenOnly,
             myInstituteOnly: _myInstituteOnly,
             notes: _notes.text,
+            route: _route,
           );
       HapticFeedback.mediumImpact();
       if (mounted) context.pushReplacement('/ride/$id/manage');
@@ -214,7 +177,17 @@ class _OfferRideScreenState extends ConsumerState<OfferRideScreen> {
       );
     }
 
-    _dest ??= lookupInstitute(institutes, me.instituteId);
+    if (_dest == null) {
+      final home = lookupInstitute(institutes, me.instituteId);
+      if (home != null) {
+        _dest = Place(
+          label: '${home.shortName} · ${home.campus}',
+          lat: home.lat,
+          lng: home.lng,
+          instituteId: home.id,
+        );
+      }
+    }
     final maxSeats = me.vehicle?.seats ?? 4;
     if (_seats > maxSeats) _seats = maxSeats;
 
@@ -236,23 +209,68 @@ class _OfferRideScreenState extends ConsumerState<OfferRideScreen> {
               const Divider(height: 1, indent: 56),
               ListTile(
                 leading: const Icon(Icons.location_on_rounded, color: AppColors.red),
-                title: Text(_dest == null ? 'Destination campus' : _dest!.name),
-                subtitle: _dest == null ? null : Text(_dest!.campus),
-                trailing: DropdownButton<String>(
-                  value: _dest?.id,
-                  underline: const SizedBox.shrink(),
-                  items: [
-                    for (final i in institutes)
-                      DropdownMenuItem(value: i.id, child: Text(i.shortName)),
-                  ],
-                  onChanged: (id) {
-                    setState(() => _dest = lookupInstitute(institutes, id));
-                    _suggestFare();
-                  },
-                ),
+                title: Text(_dest?.label ?? 'Destination'),
+                subtitle: const Text('Campus, or search any place'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: _chooseDest,
               ),
             ],
           ),
+          if (_origin != null && _dest != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: SizedBox(
+                      height: 170,
+                      child: FlutterMap(
+                        key: ValueKey('${_origin!.lat}-${_dest!.lat}-${_route?.points.length}'),
+                        options: MapOptions(
+                          initialCameraFit: CameraFit.coordinates(
+                            coordinates: _route?.points ?? [_origin!.latLng, _dest!.latLng],
+                            padding: const EdgeInsets.all(30),
+                          ),
+                          interactionOptions: const InteractionOptions(flags: InteractiveFlag.none),
+                        ),
+                        children: [
+                          const AppTileLayer(),
+                          PolylineLayer(polylines: [
+                            routePolyline(_route?.points ?? [_origin!.latLng, _dest!.latLng],
+                                color: context.tint, dashed: _route == null || _route!.estimated),
+                          ]),
+                          MarkerLayer(markers: [
+                            Marker(
+                              point: _origin!.latLng,
+                              width: 28,
+                              height: 28,
+                              child: const PinMarker(color: AppColors.green, icon: Icons.trip_origin_rounded),
+                            ),
+                            Marker(
+                              point: _dest!.latLng,
+                              width: 28,
+                              height: 28,
+                              child: const PinMarker(color: AppColors.red, icon: Icons.flag_rounded),
+                            ),
+                          ]),
+                          const OsmAttribution(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _routing || _route == null
+                        ? 'Finding the road route…'
+                        : '${formatDistance(_route!.meters.toDouble())} · about ${_route!.duration.inMinutes} min'
+                            '${_route!.estimated ? ' (estimate)' : ' by road'}',
+                    style: TextStyle(color: context.secondaryLabel, fontSize: 13).tabularFigures,
+                  ),
+                ],
+              ),
+            ),
           GroupedSection(
             title: 'When & seats',
             children: [

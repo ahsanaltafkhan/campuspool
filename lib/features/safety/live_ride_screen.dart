@@ -15,7 +15,9 @@ import '../../core/widgets/slide_to_confirm.dart';
 import '../../core/widgets/states.dart';
 import '../../models/app_user.dart';
 import '../../models/ride.dart';
+import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
+import '../../services/settings_service.dart';
 import '../map/osm_map.dart';
 import 'sos_sheet.dart';
 
@@ -86,6 +88,7 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
     _publisher = loc.startPublishing(
       rideId: widget.ride.id,
       driverId: widget.me.uid,
+      lowData: ref.read(settingsProvider).lowData,
       onError: (e) {
         if (mounted) setState(() => _publishError = friendlyError(e));
       },
@@ -121,7 +124,33 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
         } catch (_) {}
       });
     }
-    final eta = car == null ? null : estimateEta(car, target, speedMps: live?.speed);
+    // ETA along the real road route when we have one: remaining route
+    // distance from the point nearest the car, at the current speed.
+    final route = ref.watch(rideRouteProvider(ride)).value;
+    Duration? eta;
+    List<LatLng>? remaining;
+    if (car != null) {
+      if (boarded && route != null && !route.estimated && route.points.length > 1) {
+        var idx = 0;
+        var best = double.infinity;
+        for (var i = 0; i < route.points.length; i++) {
+          final d = metersBetween(car, route.points[i]);
+          if (d < best) {
+            best = d;
+            idx = i;
+          }
+        }
+        remaining = [car, ...route.points.sublist(idx)];
+        var meters = 0.0;
+        for (var i = 1; i < remaining.length; i++) {
+          meters += metersBetween(remaining[i - 1], remaining[i]);
+        }
+        final speed = (live?.speed != null && live!.speed! > 2) ? live.speed! : 24 / 3.6;
+        eta = Duration(seconds: (meters / speed).round());
+      } else {
+        eta = estimateEta(car, target, speedMps: live?.speed);
+      }
+    }
     final age = live == null ? null : DateTime.now().difference(live.updatedAt);
     final topPad = MediaQuery.paddingOf(context).top;
 
@@ -138,14 +167,14 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
               },
             ),
             children: [
-              osmTileLayer(),
+              const AppTileLayer(),
               PolylineLayer(polylines: [
-                Polyline(
-                  points: [car ?? ride.origin.latLng, target],
-                  color: AppColors.blue.withValues(alpha: 0.7),
-                  strokeWidth: 4,
-                  pattern: StrokePattern.dashed(segments: const [10, 8]),
-                ),
+                if (route != null && !route.estimated)
+                  routePolyline(route.points, color: context.tint.withValues(alpha: 0.35), width: 6),
+                if (remaining != null)
+                  routePolyline(remaining, color: context.tint, width: 6)
+                else
+                  routePolyline([car ?? ride.origin.latLng, target], color: context.tint, dashed: true),
               ]),
               MarkerLayer(markers: [
                 Marker(

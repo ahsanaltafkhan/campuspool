@@ -61,6 +61,9 @@ class Ride {
     required this.myInstituteOnly,
     required this.status,
     this.notes,
+    this.routePolyline,
+    this.routeMeters,
+    this.routeSeconds,
   });
 
   final String id;
@@ -86,7 +89,17 @@ class Ride {
   final RideStatus status;
   final String? notes;
 
+  /// Road route from OSRM at posting time (Google encoded polyline, 1e5),
+  /// so every rider sees the real route without another routing request.
+  final String? routePolyline;
+  final int? routeMeters;
+  final int? routeSeconds;
+
   String get heroTag => 'ride-card-$id';
+
+  /// Lowest price a rider may offer (inDrive-style), and the highest.
+  int get minOffer => ((farePerSeat * 0.6) / 10).ceil() * 10;
+  int get maxOffer => ((farePerSeat * 1.5) / 10).floor() * 10;
 
   factory Ride.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const {};
@@ -108,6 +121,9 @@ class Ride {
       myInstituteOnly: m['myInstituteOnly'] as bool? ?? false,
       status: RideStatus.parse(m['status']),
       notes: m['notes'] as String?,
+      routePolyline: m['routePolyline'] as String?,
+      routeMeters: (m['routeMeters'] as num?)?.toInt(),
+      routeSeconds: (m['routeSeconds'] as num?)?.toInt(),
     );
   }
 }
@@ -148,6 +164,13 @@ class Booking {
     required this.pinAttempts,
     this.createdAt,
     this.boardedAt,
+    this.offerFare,
+    this.counterFare,
+    this.pickup,
+    this.farePerSeat,
+    this.rideFrom,
+    this.rideTo,
+    this.departureAt,
   });
 
   final String rideId;
@@ -162,6 +185,26 @@ class Booking {
   final DateTime? createdAt;
   final DateTime? boardedAt;
 
+  /// Rider's own price per seat (inDrive-style), if they made an offer.
+  final int? offerFare;
+
+  /// Driver's counter-offer per seat, if any.
+  final int? counterFare;
+
+  /// Where the rider wants to be picked up (optional).
+  final Place? pickup;
+
+  /// Snapshots taken at booking time (for history and receipts).
+  final int? farePerSeat;
+  final String? rideFrom;
+  final String? rideTo;
+  final DateTime? departureAt;
+
+  /// Price per seat the rider will pay if accepted now.
+  int agreedFare(int listed) => offerFare ?? farePerSeat ?? listed;
+
+  bool get hasCounter => counterFare != null && counterFare != offerFare;
+
   Booking withPinAttempts(int n) => Booking(
         rideId: rideId,
         riderId: riderId,
@@ -174,6 +217,13 @@ class Booking {
         pinAttempts: n,
         createdAt: createdAt,
         boardedAt: boardedAt,
+        offerFare: offerFare,
+        counterFare: counterFare,
+        pickup: pickup,
+        farePerSeat: farePerSeat,
+        rideFrom: rideFrom,
+        rideTo: rideTo,
+        departureAt: departureAt,
       );
 
   factory Booking.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -190,6 +240,15 @@ class Booking {
       pinAttempts: (m['pinAttempts'] as num?)?.toInt() ?? 0,
       createdAt: (m['createdAt'] as Timestamp?)?.toDate(),
       boardedAt: (m['boardedAt'] as Timestamp?)?.toDate(),
+      offerFare: (m['offerFare'] as num?)?.toInt(),
+      counterFare: (m['counterFare'] as num?)?.toInt(),
+      pickup: m['pickup'] is Map
+          ? Place.fromMap(Map<String, dynamic>.from(m['pickup'] as Map))
+          : null,
+      farePerSeat: (m['farePerSeat'] as num?)?.toInt(),
+      rideFrom: m['rideFrom'] as String?,
+      rideTo: m['rideTo'] as String?,
+      departureAt: (m['departureAt'] as Timestamp?)?.toDate(),
     );
   }
 }

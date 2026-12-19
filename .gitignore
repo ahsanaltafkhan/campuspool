@@ -55,3 +55,7 @@ app.*.map.json
 
 /rules_test/node_modules/
 *-debug.log
+
+# Supabase CLI local state
+supabase/.temp/
+.firebase/

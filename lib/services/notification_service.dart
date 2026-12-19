@@ -58,12 +58,22 @@ class NotificationService {
         ?.createNotificationChannel(_channel);
 
     _fgSub = FirebaseMessaging.onMessage.listen((m) {
+      // Relay pushes carry `kind`; while the app is open the inbox listener
+      // already shows them, so don't show them twice.
+      if (m.data.containsKey('kind')) return;
       final n = m.notification;
       if (n != null) _show(n.title ?? 'CampusPool', n.body ?? '', m.data['rideId'] as String?);
     });
     FirebaseMessaging.onMessageOpenedApp.listen((m) {
       final rideId = m.data['rideId'] as String?;
-      if (rideId != null) _taps.add(rideId);
+      if (rideId != null && rideId.isNotEmpty) _taps.add(rideId);
+    });
+    // App launched from a push while it was closed.
+    FirebaseMessaging.instance.getInitialMessage().then((m) {
+      final rideId = m?.data['rideId'] as String?;
+      if (rideId != null && rideId.isNotEmpty) {
+        Future<void>.delayed(const Duration(seconds: 2), () => _taps.add(rideId));
+      }
     });
   }
 
@@ -77,13 +87,17 @@ class NotificationService {
         await _local
             .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
             ?.requestNotificationsPermission();
-        // FCM 17+: register by Firebase Installation ID (enabled in
-        // AndroidManifest via firebase_messaging_installation_id_enabled).
-        // The FID is the direct-send target for an optional push relay.
+        // Classic FCM registration tokens: sent to by the free Supabase push
+        // relay (supabase/functions/push). The token API is deprecated in
+        // favour of Firebase Installation IDs, which did not register
+        // reliably for direct send yet.
         await _tokenSub?.cancel();
-        _tokenSub = FirebaseMessaging.instance.onRegistered
-            .listen((fid) => _users.addFcmToken(uid, fid));
-        await FirebaseMessaging.instance.register();
+        // ignore: deprecated_member_use
+        final token = await FirebaseMessaging.instance.getToken();
+        if (token != null) await _users.addFcmToken(uid, token);
+        // ignore: deprecated_member_use
+        _tokenSub = FirebaseMessaging.instance.onTokenRefresh
+            .listen((t) => _users.addFcmToken(uid, t));
       }
     } catch (e) {
       debugPrint('FCM setup skipped: $e');

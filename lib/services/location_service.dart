@@ -57,14 +57,19 @@ class LocationService {
     required String rideId,
     required String driverId,
     void Function(Object error)? onError,
+    bool lowData = false,
   }) {
+    // Low Data Mode: update about every 20 s / 100 m instead of 8 s / 35 m.
+    final minInterval =
+        lowData ? const Duration(seconds: 20) : AppConfig.liveLocationMinInterval;
+    final minDistance = lowData ? 100.0 : AppConfig.liveLocationMinDistanceMeters;
     LatLng? lastSent;
     DateTime lastAt = DateTime.fromMillisecondsSinceEpoch(0);
     return Geolocator.getPositionStream(
       locationSettings: AndroidSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 15,
-        intervalDuration: const Duration(seconds: 4),
+        distanceFilter: lowData ? 40 : 15,
+        intervalDuration: Duration(seconds: lowData ? 10 : 4),
       ),
     ).listen(
       (pos) {
@@ -72,8 +77,7 @@ class LocationService {
         final now = DateTime.now();
         final moved = lastSent == null ? double.infinity : metersBetween(lastSent!, here);
         final elapsed = now.difference(lastAt);
-        if (moved < AppConfig.liveLocationMinDistanceMeters &&
-            elapsed < AppConfig.liveLocationMinInterval) {
+        if (moved < minDistance && elapsed < minInterval) {
           return;
         }
         // Even when stationary, refresh at most every 30 s to show liveness.

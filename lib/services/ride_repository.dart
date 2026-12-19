@@ -6,6 +6,8 @@ import '../core/config/app_config.dart';
 import '../models/app_user.dart';
 import '../models/ride.dart';
 import '../models/verification.dart';
+import 'push_relay.dart';
+import 'route_service.dart';
 
 class RideException implements Exception {
   RideException(this.message);
@@ -19,8 +21,9 @@ class RideException implements Exception {
 /// count moves by exactly the booking's seats, so a ride can never be
 /// overbooked even by a modified client.
 class RideRepository {
-  RideRepository(this._db);
+  RideRepository(this._db, this._push);
   final FirebaseFirestore _db;
+  final PushRelay _push;
   final _rng = Random.secure();
 
   CollectionReference<Map<String, dynamic>> get _rides => _db.collection('rides');
@@ -87,6 +90,7 @@ class RideRepository {
     required bool womenOnly,
     required bool myInstituteOnly,
     String? notes,
+    RoadRoute? route,
   }) async {
     if (!driver.canDrive) {
       throw RideException('Complete License ✓ and Vehicle ✓ verification to offer rides.');
@@ -121,8 +125,16 @@ class RideRepository {
       'myInstituteOnly': myInstituteOnly,
       'status': 'open',
       'notes': (notes?.trim().isEmpty ?? true) ? null : notes!.trim(),
+      if (route != null && !route.estimated && route.encoded != null &&
+          route.encoded!.length < 20000) ...{
+        'routePolyline': route.encoded,
+        'routeMeters': route.meters,
+        'routeSeconds': route.seconds,
+      },
       'createdAt': FieldValue.serverTimestamp(),
     });
+    // Let the free push relay match saved ride alerts (fire-and-forget).
+    _push.ridePosted(doc.id);
     return doc.id;
   }
 
@@ -131,10 +143,38 @@ class RideRepository {
       'status': BookingStatus.accepted.name,
       'respondedAt': FieldValue.serverTimestamp(),
     });
+    final fare = b.agreedFare(ride.farePerSeat);
     await _notify(b.riderId, ride.driverId,
         title: 'Seat confirmed 🎉',
-        body: '${ride.driverName} accepted your request for ${ride.destination.label}.',
-        rideId: ride.id);
+        body: '${ride.driverName} accepted your request for ${ride.destination.label}'
+            '${b.offerFare != null ? ' at Rs $fare/seat' : ''}.',
+        rideId: ride.id,
+        kind: 'accepted');
+  }
+
+  /// Driver proposes a different price per seat (inDrive-style counter).
+  Future<void> counterOffer(Ride ride, Booking b, int fare) async {
+    if (fare < ride.minOffer || fare > ride.maxOffer) {
+      throw RideException('Counter-offer must be between Rs ${ride.minOffer} and Rs ${ride.maxOffer}.');
+    }
+    await bookingRef(ride.id, b.riderId).update({'counterFare': fare});
+    await _notify(b.riderId, ride.driverId,
+        title: 'Counter-offer: Rs $fare/seat',
+        body: '${ride.driverName} suggested Rs $fare per seat for ${ride.destination.label}. '
+            'Open the ride to accept.',
+        rideId: ride.id,
+        kind: 'offer');
+  }
+
+  /// Rider accepts the driver's counter-offer.
+  Future<void> acceptCounter(Ride ride, Booking b, String riderName) async {
+    if (b.counterFare == null) return;
+    await bookingRef(ride.id, b.riderId).update({'offerFare': b.counterFare});
+    await _notify(ride.driverId, b.riderId,
+        title: 'Offer agreed: Rs ${b.counterFare}/seat',
+        body: '$riderName accepted your price. Confirm their seat.',
+        rideId: ride.id,
+        kind: 'offer');
   }
 
   /// Reject and release the held seats atomically.
@@ -159,6 +199,7 @@ class RideRepository {
       });
     });
     await _notify(b.riderId, ride.driverId,
+        kind: 'declined',
         title: 'Request declined',
         body: 'Your request for ${ride.destination.label} was declined. Try another ride.',
         rideId: ride.id);
@@ -246,6 +287,8 @@ class RideRepository {
     required AppUser rider,
     required String rideId,
     required int seats,
+    int? offerFare,
+    Place? pickup,
   }) async {
     if (!rider.canBook) {
       throw RideException('Finish Institute ✓, ID ✓ and Selfie ✓ verification to book seats.');
@@ -273,6 +316,10 @@ class RideRepository {
             ? 'Sorry — this ride just filled up.'
             : 'Only ${ride.seatsAvailable} seat(s) left.');
       }
+      if (offerFare != null &&
+          (offerFare < ride.minOffer || offerFare > ride.maxOffer)) {
+        throw RideException('Offer must be between Rs ${ride.minOffer} and Rs ${ride.maxOffer}.');
+      }
       tx.set(bookingRef(rideId, rider.uid), {
         'rideId': rideId,
         'riderId': rider.uid,
@@ -286,6 +333,13 @@ class RideRepository {
         'seats': seats,
         'status': BookingStatus.requested.name,
         'pinAttempts': 0,
+        'offerFare': offerFare == ride.farePerSeat ? null : offerFare,
+        'counterFare': null,
+        'pickup': pickup?.toMap(),
+        'farePerSeat': ride.farePerSeat,
+        'rideFrom': ride.origin.label,
+        'rideTo': ride.destination.label,
+        'departureAt': Timestamp.fromDate(ride.departureAt),
         'createdAt': FieldValue.serverTimestamp(),
       });
       tx.set(pinRef(rideId, rider.uid), {'pin': pin, 'riderId': rider.uid});
@@ -294,10 +348,14 @@ class RideRepository {
         'seatTxRider': rider.uid,
       });
     });
+    final offered = offerFare != null && offerFare != ride.farePerSeat;
     await _notify(ride.driverId, rider.uid,
-        title: 'New seat request',
-        body: '${rider.displayName} requested $seats seat(s) to ${ride.destination.label}.',
-        rideId: rideId);
+        title: offered ? 'New offer: Rs $offerFare/seat' : 'New seat request',
+        body: '${rider.displayName} requested $seats seat(s) to ${ride.destination.label}'
+            '${offered ? ' and offered Rs $offerFare per seat' : ''}'
+            '${pickup != null ? ' · pickup: ${pickup.label}' : ''}.',
+        rideId: rideId,
+        kind: 'request');
   }
 
   /// Rider cancels and releases seats atomically.
@@ -364,22 +422,23 @@ class RideRepository {
 
   // ------------------------------------------------------------ inbox push
 
-  /// In-app notification inbox (`users/{uid}/inbox`). The recipient's app
-  /// listens and raises a local notification. On the free Spark plan there
-  /// are no Cloud Functions, so this replaces server-sent FCM for
-  /// app-to-app events; FCM is still wired for console campaigns and for an
-  /// optional free relay (see README).
+  /// In-app notification inbox (`users/{uid}/inbox`) plus a real push through
+  /// the free Supabase relay (`supabase/functions/push`). While the app is
+  /// open the inbox listener shows it; when closed, FCM delivers it.
   Future<void> _notify(String toUid, String fromUid,
-      {required String title, required String body, String? rideId}) async {
+      {required String title, required String body, String? rideId, String kind = 'ride'}) async {
     try {
-      await _db.collection('users').doc(toUid).collection('inbox').add({
+      final doc = await _db.collection('users').doc(toUid).collection('inbox').add({
         'fromUid': fromUid,
         'title': title,
         'body': body,
         'rideId': rideId,
+        'kind': kind,
         'read': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      // Real push via the free relay, so it arrives even if the app is closed.
+      await _push.notify(toUid, doc.id);
     } catch (_) {
       // Notifications are best-effort; never fail the booking flow on them.
     }

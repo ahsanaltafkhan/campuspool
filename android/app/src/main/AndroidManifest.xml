@@ -49,10 +49,6 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="campuspool_rides" />
-        <!-- FCM 17+: register app instances by Firebase Installation ID -->
-        <meta-data
-            android:name="firebase_messaging_installation_id_enabled"
-            android:value="true" />
 
         <meta-data
             android:name="flutterEmbedding"

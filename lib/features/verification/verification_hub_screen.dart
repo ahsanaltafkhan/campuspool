@@ -9,6 +9,7 @@ import '../../core/widgets/verification_badges.dart';
 import '../../models/app_user.dart';
 import '../../models/verification.dart';
 import '../../providers/providers.dart';
+import '../profile/profile_screen.dart';
 
 /// Overview of every verification layer with its own status.
 class VerificationHubScreen extends ConsumerWidget {
@@ -26,8 +27,20 @@ class VerificationHubScreen extends ConsumerWidget {
         padding: const EdgeInsets.only(bottom: 32),
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
-            child: VerificationBadges.forUser(me),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    VerificationProgressBar(me: me),
+                    const SizedBox(height: 12),
+                    VerificationBadges.forUser(me),
+                  ],
+                ),
+              ),
+            ),
           ),
           if (!AppConfig.isSupabaseConfigured)
             const Padding(

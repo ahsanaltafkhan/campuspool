@@ -40,7 +40,7 @@ class _MapPickerScreenState extends State<MapPickerScreen> {
               initialZoom: 14,
               onPositionChanged: (camera, _) => _center = camera.center,
             ),
-            children: [osmTileLayer(), const OsmAttribution()],
+            children: [const AppTileLayer(), const OsmAttribution()],
           ),
           const IgnorePointer(
             child: Center(

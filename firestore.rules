@@ -132,7 +132,9 @@ service cloud.firestore {
         allow create: if active()
           && request.resource.data.fromUid == uid()
           && request.resource.data.keys().hasOnly(
-               ['fromUid', 'title', 'body', 'rideId', 'read', 'createdAt'])
+               ['fromUid', 'title', 'body', 'rideId', 'kind', 'read', 'createdAt'])
+          && request.resource.data.get('kind', 'ride') is string
+          && request.resource.data.get('kind', 'ride').size() <= 20
           && request.resource.data.title is string
           && request.resource.data.title.size() <= 80
           && request.resource.data.body is string
@@ -199,7 +201,13 @@ service cloud.firestore {
         && request.resource.data.departureAt > request.time
         && request.resource.data.womenOnly is bool
         && (request.resource.data.womenOnly == false || me().gender == 'female')
-        && request.resource.data.myInstituteOnly is bool;
+        && request.resource.data.myInstituteOnly is bool
+        // Optional road route (OSRM encoded polyline) stored at posting time.
+        && (request.resource.data.get('routePolyline', '') is string
+            && request.resource.data.get('routePolyline', '').size() < 20000)
+        && request.resource.data.get('routeMeters', 0) is int
+        && request.resource.data.get('routeSeconds', 0) is int
+        && !('alertsProcessed' in request.resource.data);
 
       // Driver: lifecycle + seat releases (reject / no-show).
       allow update: if active() && resource.data.driverId == uid()
@@ -229,12 +237,34 @@ service cloud.firestore {
           return get(/databases/$(database)/documents/rides/$(rideId)/bookings/$(riderId)/secret/pin).data.pin;
         }
 
+        // Rider's own price (inDrive-style) must stay within 60%–150% of the
+        // listed fuel split.
+        function fareInBand(f, r) {
+          return f == null
+            || (f is int && f >= r.farePerSeat * 0.6 && f <= r.farePerSeat * 1.5);
+        }
+        function validPickup(p) {
+          return p == null
+            || (p is map && p.keys().hasOnly(['label', 'lat', 'lng', 'instituteId'])
+                && p.label is string && p.label.size() <= 80
+                && p.lat is number && p.lng is number);
+        }
+
         function validRequest(d) {
           let r = ride();
           return canBook()
             && d.keys().hasOnly(['rideId', 'riderId', 'driverId', 'riderName',
                                  'riderInstituteId', 'riderBadges', 'seats',
-                                 'status', 'pinAttempts', 'createdAt'])
+                                 'status', 'pinAttempts', 'createdAt',
+                                 'offerFare', 'counterFare', 'pickup', 'farePerSeat',
+                                 'rideFrom', 'rideTo', 'departureAt'])
+            && fareInBand(d.get('offerFare', null), r)
+            && d.get('counterFare', null) == null
+            && validPickup(d.get('pickup', null))
+            && d.get('farePerSeat', r.farePerSeat) == r.farePerSeat
+            && d.get('departureAt', r.departureAt) == r.departureAt
+            && d.get('rideFrom', '') is string && d.get('rideFrom', '').size() <= 120
+            && d.get('rideTo', '') is string && d.get('rideTo', '').size() <= 120
             && d.rideId == rideId
             && d.riderId == uid()
             && d.driverId == r.driverId
@@ -264,12 +294,22 @@ service cloud.firestore {
             && request.resource.data.status == 'cancelled'
             && changed().hasOnly(['status', 'cancelledAt'])
             && rideAfter().seatsAvailable == ride().seatsAvailable + resource.data.seats)
+          // accept the driver's counter-offer
+          || (resource.data.status == 'requested'
+            && changed().hasOnly(['offerFare'])
+            && resource.data.get('counterFare', null) != null
+            && request.resource.data.offerFare == resource.data.counterFare)
         );
 
         // Driver: accept / decline / no-show / board (PIN) / complete.
         allow update: if isDriver() && active() && (
-          // accept
+          // counter-offer (price within the allowed band)
           (resource.data.status == 'requested'
+            && changed().hasOnly(['counterFare'])
+            && request.resource.data.counterFare is int
+            && fareInBand(request.resource.data.counterFare, ride()))
+          // accept
+          || (resource.data.status == 'requested'
             && request.resource.data.status == 'accepted'
             && changed().hasOnly(['status', 'respondedAt']))
           // decline (releases seats)
@@ -300,6 +340,24 @@ service cloud.firestore {
             && request.resource.data.status == 'completed'
             && changed().hasOnly(['status']))
         );
+
+        // Chat for this booking: only the rider and the driver, while the
+        // booking is live. No phone numbers need to be shared.
+        match /messages/{msgId} {
+          function participant() {
+            return signedIn() && (riderId == uid() || ride().driverId == uid());
+          }
+          allow read: if participant();
+          allow create: if participant() && active()
+            && request.resource.data.keys().hasOnly(['fromUid', 'text', 'createdAt'])
+            && request.resource.data.fromUid == uid()
+            && request.resource.data.text is string
+            && request.resource.data.text.size() >= 1
+            && request.resource.data.text.size() <= 500
+            && request.resource.data.createdAt == request.time
+            && get(/databases/$(database)/documents/rides/$(rideId)/bookings/$(riderId)).data.status
+                 in ['requested', 'accepted', 'boarded'];
+        }
 
         // Rider-only boarding PIN. The driver never reads it; the rule above
         // compares their guess server-side.
@@ -339,6 +397,28 @@ service cloud.firestore {
       }
       allow read: if active();
       allow create, update: if validRating(request.resource.data);
+    }
+
+    // ----------------------------------------------------------- alerts
+    // Saved searches. The free push relay (service account) reads them all
+    // to match new rides; users only ever see their own.
+    match /alerts/{alertId} {
+      function validAlert(d) {
+        return d.uid == uid()
+          && d.keys().hasOnly(['uid', 'label', 'fromLabel', 'fromLat', 'fromLng',
+                               'toLabel', 'toLat', 'toLng', 'fromRadiusKm', 'toRadiusKm',
+                               'days', 'afterMinutes', 'beforeMinutes', 'womenOnly',
+                               'active', 'updatedAt'])
+          && d.label is string && d.label.size() <= 120
+          && d.days is list && d.days.size() <= 7
+          && d.active is bool
+          && d.womenOnly is bool
+          && d.fromRadiusKm is number && d.fromRadiusKm <= 10;
+      }
+      allow read, delete: if signedIn() && resource.data.uid == uid();
+      allow create: if active() && validAlert(request.resource.data);
+      allow update: if active() && resource.data.uid == uid()
+        && validAlert(request.resource.data);
     }
 
     // -------------------------------------------------------- incidents
