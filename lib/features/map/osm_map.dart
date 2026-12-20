@@ -11,9 +11,9 @@ import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
 import '../../services/settings_service.dart';
 
-/// Light tiles: OpenStreetMap. Dark tiles: CARTO "Dark Matter" (OSM data),
-/// so the map doesn't glare in dark mode.
-const _cartoDark = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+/// OpenStreetMap tiles in both themes. In dark mode they are darkened on the
+/// device with flutter_map's [darkModeTileBuilder] — no extra tile provider
+/// or API key (CARTO's free dark tiles now require a key).
 
 final _tileProvider = NetworkTileProvider(
   headers: {'User-Agent': AppConfig.tileUserAgent},
@@ -37,10 +37,9 @@ class AppTileLayer extends ConsumerWidget {
     final dark = context.isDark;
     return TileLayer(
       key: ValueKey('tiles-$dark-$lowData'),
-      urlTemplate: dark ? _cartoDark : AppConfig.osmTileUrl,
-      subdomains: const ['a', 'b', 'c', 'd'],
-      retinaMode: dark && !lowData && RetinaMode.isHighDensity(context),
-      maxNativeZoom: dark ? 20 : 19,
+      urlTemplate: AppConfig.osmTileUrl,
+      tileBuilder: dark ? darkModeTileBuilder : null,
+      maxNativeZoom: 19,
       panBuffer: lowData ? 0 : 1,
       keepBuffer: lowData ? 1 : 2,
       tileProvider: _tileProvider,
@@ -48,15 +47,13 @@ class AppTileLayer extends ConsumerWidget {
   }
 }
 
-/// Required attribution (OSM, plus CARTO for dark tiles).
+/// Required OpenStreetMap attribution.
 class OsmAttribution extends StatelessWidget {
   const OsmAttribution({super.key});
 
   @override
   Widget build(BuildContext context) => SimpleAttributionLayer.singleLink(
-        text: context.isDark
-            ? '© OpenStreetMap contributors © CARTO'
-            : '© OpenStreetMap contributors',
+        text: '© OpenStreetMap contributors',
         onTap: () => launchUrl(Uri.parse('https://www.openstreetmap.org/copyright')),
       );
 }
