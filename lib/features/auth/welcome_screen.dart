@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/motion/springs.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/widgets/states.dart';
 import '../../providers/providers.dart';
 import '../../services/auth_service.dart';
 
@@ -413,6 +413,18 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
   bool _busy = false;
   bool _obscure = true;
 
+  /// Shown inside the sheet: a SnackBar would sit behind the modal sheet.
+  String? _error;
+  String? _info;
+
+  void _show({String? error, String? info}) {
+    if (!mounted) return;
+    setState(() {
+      _error = error;
+      _info = info;
+    });
+  }
+
   @override
   void dispose() {
     _email.dispose();
@@ -425,7 +437,11 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
       HapticFeedback.heavyImpact();
       return;
     }
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
     final auth = ref.read(authServiceProvider);
     try {
       if (_signUp) {
@@ -435,9 +451,20 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
       }
       HapticFeedback.mediumImpact();
       if (mounted) Navigator.of(context).pop();
+    } on FirebaseAuthException catch (e) {
+      HapticFeedback.heavyImpact();
+      if (_signUp && e.code == 'email-already-in-use') {
+        // Switch to sign-in, keeping the email, so they can just type the password.
+        setState(() => _signUp = false);
+        _password.clear();
+        _show(error: 'An account already exists for this email. Sign in with your password, '
+            'or tap "Forgot password?".');
+      } else {
+        _show(error: authErrorMessage(e));
+      }
     } catch (e) {
       HapticFeedback.heavyImpact();
-      if (mounted) showSnack(context, authErrorMessage(e), error: true);
+      _show(error: authErrorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -445,14 +472,15 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
 
   Future<void> _forgot() async {
     if (_email.text.trim().isEmpty) {
-      showSnack(context, 'Enter your email first.');
+      _show(error: 'Enter your email first, then tap "Forgot password?".');
       return;
     }
     try {
       await ref.read(authServiceProvider).resetPassword(_email.text);
-      if (mounted) showSnack(context, 'Password reset email sent.');
+      _show(info: 'If an account exists, a reset link was sent to ${_email.text.trim()}. '
+          'Check Spam or Junk if you don\'t see it in a few minutes.');
     } catch (e) {
-      if (mounted) showSnack(context, authErrorMessage(e), error: true);
+      _show(error: authErrorMessage(e));
     }
   }
 
@@ -504,7 +532,11 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
                   },
                   onValueChanged: (v) {
                     HapticFeedback.selectionClick();
-                    setState(() => _signUp = v ?? false);
+                    setState(() {
+                      _signUp = v ?? false;
+                      _error = null;
+                      _info = null;
+                    });
                   },
                 ),
               ),
@@ -568,7 +600,40 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 250),
+                child: (_error ?? _info) == null
+                    ? const SizedBox(height: 20)
+                    : Padding(
+                        key: ValueKey(_error ?? _info),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: (_error != null ? AppColors.red : AppColors.green)
+                                .withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                _error != null
+                                    ? CupertinoIcons.exclamationmark_circle_fill
+                                    : CupertinoIcons.checkmark_circle_fill,
+                                size: 18,
+                                color: _error != null ? AppColors.red : AppColors.green,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(_error ?? _info!,
+                                    style: const TextStyle(fontSize: 13.5, height: 1.3)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+              ),
               FilledButton(
                 onPressed: _busy ? null : _submit,
                 child: AnimatedSwitcher(

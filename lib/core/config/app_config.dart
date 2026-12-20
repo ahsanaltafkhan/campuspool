@@ -9,11 +9,19 @@ class AppConfig {
   const AppConfig._();
 
   /// Supabase project URL, e.g. https://abcd1234.supabase.co
-  static const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  /// Defaults to the CampusPool project so the app works however it is
+  /// launched (e.g. Run on main.dart in Android Studio without `.env`).
+  static const supabaseUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://dahobugpgnpdpcltdxjr.supabase.co',
+  );
 
   /// Supabase anon (public) key. Safe to ship: access is enforced by the
   /// storage RLS policies in `supabase/storage_policies.sql`.
-  static const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+  static const supabaseAnonKey = String.fromEnvironment(
+    'SUPABASE_ANON_KEY',
+    defaultValue: 'sb_publishable_NAHhjwD81lsmdc2bo59feQ_17ahmoAk',
+  );
 
   /// Private bucket holding student IDs, selfies, licences and vehicle photos.
   static const supabaseBucket = String.fromEnvironment(
@@ -28,7 +36,10 @@ class AppConfig {
   );
 
   /// Contact (email or URL) appended to the User-Agent per OSM policy.
-  static const osmContact = String.fromEnvironment('OSM_CONTACT');
+  static const osmContact = String.fromEnvironment(
+    'OSM_CONTACT',
+    defaultValue: 'https://campuspool-5820.web.app',
+  );
 
   static const osmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 

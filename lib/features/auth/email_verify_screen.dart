@@ -78,7 +78,7 @@ class _EmailVerifyScreenState extends ConsumerState<EmailVerifyScreen> {
     final email = ref.watch(authUserProvider).value?.email ?? '';
     return Scaffold(
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -113,6 +113,28 @@ class _EmailVerifyScreenState extends ConsumerState<EmailVerifyScreen> {
               TextButton(
                 onPressed: () => ref.read(authServiceProvider).signOut(),
                 child: const Text('Use a different account'),
+              ),
+              const SizedBox(height: 18),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: context.fill,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Can\'t find the email?', style: TextStyle(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Text(
+                      '• It comes from noreply@campuspool-5820.firebaseapp.com and can take a few minutes.\n'
+                      '• Check Spam, Junk and Promotions, then mark it "Not spam".\n'
+                      '• University mailboxes (Outlook) sometimes block it. You can sign up with '
+                      'Gmail instead; your institute is then confirmed from your student ID.',
+                      style: TextStyle(color: context.secondaryLabel, fontSize: 13, height: 1.4),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),

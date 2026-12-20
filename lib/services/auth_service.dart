@@ -18,7 +18,13 @@ class AuthService {
       email: email.trim().toLowerCase(),
       password: password,
     );
-    await _sendVerification(cred.user!);
+    // The account exists now; a failed send must not look like a failed
+    // sign-up. The verify screen offers "Resend email".
+    try {
+      await _sendVerification(cred.user!);
+    } catch (e) {
+      debugPrint('verification email not sent: $e');
+    }
     return cred.user!;
   }
 
