@@ -108,7 +108,7 @@ function showTab(tab) {
   unsub = [];
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== `view-${tab}`));
-  ({ queue: loadQueue, users: () => {}, incidents: loadIncidents, institutes: loadInstitutes })[tab]();
+  ({ queue: loadQueue, users: loadUsers, incidents: loadIncidents, institutes: loadInstitutes })[tab]();
 }
 
 // ------------------------------------------------------- verification
@@ -188,21 +188,59 @@ async function decide(id, r, status, note, el) {
 }
 
 // ---------------------------------------------------------------- users
-$('#uidGo').onclick = async () => {
-  const uid = $('#uidSearch').value.trim();
-  if (!uid) return;
-  userCache.delete(uid);
-  const u = await getUser(uid);
-  $('#users').innerHTML = '';
-  $('#users').appendChild(userCard(u));
+const USERS_MAX = 200;
+let users = [];
+
+/** Lists the newest accounts; the search box and filter narrow the list. */
+async function loadUsers() {
+  const root = $('#users');
+  root.innerHTML = '<p class="muted">Loading users…</p>';
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(USERS_MAX)));
+    users = await Promise.all(snap.docs.map(async (d) => {
+      const priv = await getDoc(doc(db, 'users', d.id, 'private', 'details'));
+      const u = { uid: d.id, ...d.data(), private: priv.data() || {} };
+      userCache.set(d.id, u);
+      return u;
+    }));
+    renderUsers();
+  } catch (err) {
+    root.innerHTML = `<p class="error">Couldn't load users: ${esc(err.message)}</p>`;
+  }
+}
+
+const USER_FILTERS = {
+  all: () => true,
+  drivers: (u) => !!u.vehicle,
+  pending: (u) => Object.values(u.verification || {}).includes('pending'),
+  suspended: (u) => u.suspended === true,
 };
 
-$('#showSuspended').onclick = async () => {
-  const snap = await getDocs(query(collection(db, 'users'), where('suspended', '==', true), limit(100)));
-  $('#users').innerHTML = snap.empty ? '<p class="muted">No suspended users.</p>' : '';
-  for (const d of snap.docs) {
-    userCache.delete(d.id);
-    $('#users').appendChild(userCard(await getUser(d.id)));
+function renderUsers() {
+  const root = $('#users');
+  const term = $('#userSearch').value.trim().toLowerCase();
+  const keep = USER_FILTERS[$('#userFilter').value];
+  const shown = users.filter((u) => keep(u) && [
+    u.displayName, u.private.email, u.uid, u.instituteId, u.department, u.vehicle?.plate,
+  ].some((v) => String(v ?? '').toLowerCase().includes(term)));
+  $('#userCount').textContent = users.length >= USERS_MAX
+    ? `${shown.length} of the newest ${USERS_MAX}` : `${shown.length} of ${users.length}`;
+  root.replaceChildren(...shown.map(userCard));
+  if (!shown.length) root.innerHTML = '<p class="muted">No matching users.</p>';
+}
+
+$('#userSearch').oninput = renderUsers;
+$('#userFilter').onchange = renderUsers;
+// Enter also opens an exact Firebase UID that is older than the loaded list.
+$('#userSearch').onkeydown = async (e) => {
+  const uid = e.target.value.trim();
+  if (e.key !== 'Enter' || !/^[A-Za-z0-9]{20,128}$/.test(uid) || users.some((u) => u.uid === uid)) return;
+  try {
+    const u = await getUser(uid);
+    if (u.verification) $('#users').replaceChildren(userCard(u));
+    else userCache.delete(uid);
+  } catch (err) {
+    toast(err.message);
   }
 };
 
@@ -214,7 +252,7 @@ function userCard(u) {
       <span class="badge ${u.suspended ? 'rejected' : 'approved'}">${u.suspended ? 'Suspended' : 'Active'}</span></div>
     <div class="muted">${esc(u.instituteId)} · ${esc(u.department)} · ${esc(u.private.email || '')}</div>
     <div>${badges(u)}</div>
-    <dl><dt>UID</dt><dd>${esc(u.uid)}</dd>
+    <dl><dt>UID</dt><dd>${esc(u.uid)}</dd><dt>Joined</dt><dd>${fmtTime(u.createdAt)}</dd>
       ${u.vehicle ? `<dt>Vehicle</dt><dd>${esc(u.vehicle.color)} ${esc(u.vehicle.make)} ${esc(u.vehicle.model)} · ${esc(u.vehicle.plate)}</dd>` : ''}
       ${u.suspendedReason ? `<dt>Reason</dt><dd>${esc(u.suspendedReason)}</dd>` : ''}</dl>
     <div class="actions"><input placeholder="Suspension reason"><button class="${u.suspended ? 'ok' : 'danger'}">${u.suspended ? 'Reinstate' : 'Suspend'}</button></div>`;
@@ -225,7 +263,9 @@ function userCard(u) {
       await updateDoc(doc(db, 'users', u.uid), { suspended: !u.suspended, suspendedReason: u.suspended ? null : reason });
       toast(u.suspended ? 'Reinstated' : 'Suspended');
       userCache.delete(u.uid);
-      el.replaceWith(userCard(await getUser(u.uid)));
+      const fresh = await getUser(u.uid);
+      users = users.map((x) => (x.uid === u.uid ? fresh : x));
+      el.replaceWith(userCard(fresh));
     } catch (err) {
       toast(err.message);
     }

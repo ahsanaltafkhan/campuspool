@@ -49,9 +49,14 @@
     <section id="view-users" class="view" hidden>
       <div class="toolbar">
         <h2>Users</h2>
-        <input id="uidSearch" placeholder="Firebase UID">
-        <button id="uidGo">Open</button>
-        <button id="showSuspended" class="ghost">Show suspended</button>
+        <span id="userCount" class="muted"></span>
+        <input id="userSearch" type="search" placeholder="Name, email, plate or UID" aria-label="Search users">
+        <select id="userFilter" aria-label="Filter users">
+          <option value="all">All users</option>
+          <option value="drivers">Drivers</option>
+          <option value="pending">Waiting for review</option>
+          <option value="suspended">Suspended</option>
+        </select>
       </div>
       <div id="users" class="grid"></div>
     </section>
