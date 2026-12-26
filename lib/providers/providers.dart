@@ -83,6 +83,13 @@ final trustedContactsProvider = StreamProvider.autoDispose<List<TrustedContact>>
   return ref.watch(userRepoProvider).watchTrustedContacts(uid);
 });
 
+/// People I blocked (uid → name). Kept alive: discovery filters depend on it.
+final blocksProvider = StreamProvider<Map<String, String>>((ref) {
+  final uid = ref.watch(authUserProvider.select((u) => u.value?.uid));
+  if (uid == null) return Stream.value(const {});
+  return ref.watch(userRepoProvider).watchBlocks(uid);
+});
+
 // -------------------------------------------------------------------- rides
 
 /// Discover tabs: my institute, all verified institutes, women-only rides.
@@ -146,11 +153,13 @@ final filteredRidesProvider = Provider<AsyncValue<List<Ride>>>((ref) {
   final rides = ref.watch(openRidesProvider);
   final f = ref.watch(rideFilterProvider);
   final me = ref.watch(profileProvider).value;
+  final blocked = ref.watch(blocksProvider).value ?? const {};
   return rides.whenData((list) {
     final now = DateTime.now();
     final until = now.add(f.window);
     return list.where((r) {
       if (me != null && r.driverId == me.uid) return false;
+      if (blocked.containsKey(r.driverId)) return false;
       if (r.seatsAvailable < f.seatsNeeded) return false;
       if (r.departureAt.isAfter(until)) return false;
       if (f.scope == InstituteScope.women && !r.womenOnly) return false;
@@ -176,6 +185,10 @@ final filteredRidesProvider = Provider<AsyncValue<List<Ride>>>((ref) {
 
 final rideProvider = StreamProvider.autoDispose.family<Ride?, String>(
   (ref, id) => ref.watch(rideRepoProvider).watchRide(id),
+);
+
+final seriesProvider = StreamProvider.autoDispose.family<List<Ride>, String>(
+  (ref, id) => ref.watch(rideRepoProvider).watchSeries(id),
 );
 
 final rideBookingsProvider = StreamProvider.autoDispose.family<List<Booking>, String>(

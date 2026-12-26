@@ -11,11 +11,18 @@
 //   POST { action: "ridePosted", rideId }
 //     Called by the driver after posting a ride. Matches it against everyone's
 //     saved ride alerts (collection `alerts`) and notifies matching users.
+//   POST { action: "ridesPosted", rideIds }
+//     Same, for all dates of a repeating ride: at most one push per person.
+//
+//   POST { action: "deleteAccount" }
+//     Permanently deletes the caller's account and data (delete_account.ts).
+//     Needs a sign-in less than 10 minutes old.
 //
 // Auth: `Authorization: Bearer <Firebase ID token>` (verified against Google's
 // public keys). Secrets: FIREBASE_SERVICE_ACCOUNT (service-account JSON).
 // Deploy: supabase functions deploy push --no-verify-jwt --use-api
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "npm:jose@5.9.6";
+import { deleteAccount, DeleteBlocked } from "./delete_account.ts";
 
 const sa = JSON.parse(Deno.env.get("FIREBASE_SERVICE_ACCOUNT") ?? "{}");
 const PROJECT: string = sa.project_id ?? "campuspool-5820";
@@ -35,7 +42,13 @@ async function accessToken(): Promise<string> {
   if (cached && cached.exp - 60 > now) return cached.token;
   const key = await importPKCS8(sa.private_key, "RS256");
   const assertion = await new SignJWT({
-    scope: "https://www.googleapis.com/auth/firebase.messaging https://www.googleapis.com/auth/datastore",
+    scope: [
+      "firebase.messaging",
+      "datastore",
+      "identitytoolkit",
+      "firebase.database",
+      "userinfo.email",
+    ].map((s) => `https://www.googleapis.com/auth/${s}`).join(" "),
   })
     .setProtectedHeader({ alg: "RS256", typ: "JWT" })
     .setIssuer(sa.client_email).setAudience("https://oauth2.googleapis.com/token")
@@ -51,15 +64,18 @@ async function accessToken(): Promise<string> {
   return cached.token;
 }
 
-async function callerUid(req: Request): Promise<string> {
+async function caller(req: Request): Promise<{ uid: string; authTime: number; verified: boolean }> {
   const h = req.headers.get("authorization") ?? "";
   const jwt = h.replace(/^Bearer\s+/i, "");
   const { payload } = await jwtVerify(jwt, JWKS, {
     issuer: `https://securetoken.google.com/${PROJECT}`,
     audience: PROJECT,
   });
-  if (payload.email_verified !== true) throw new Error("email not verified");
-  return payload.sub as string;
+  return {
+    uid: payload.sub as string,
+    authTime: Number(payload.auth_time ?? 0),
+    verified: payload.email_verified === true,
+  };
 }
 
 // ------------------------------------------------------- firestore (REST)
@@ -223,23 +239,31 @@ async function notify(uid: string, body: Json) {
   return { sent };
 }
 
-async function ridePosted(uid: string, body: Json) {
-  const rideId = String(body.rideId ?? "");
-  if (!/^[\w-]{1,128}$/.test(rideId)) throw new Error("bad ride id");
-  const ride = await getDoc(`rides/${rideId}`);
-  if (!ride) throw new Error("no ride");
-  if (ride.driverId !== uid) throw new Error("not your ride");
-  if (ride.alertsProcessed === true) return { matched: 0, reason: "done" };
-  await patchDoc(`rides/${rideId}`, { alertsProcessed: true });
+async function ridesPosted(uid: string, ids: unknown[]) {
+  const rideIds = ids.map(String).slice(0, 20);
+  if (!rideIds.length || rideIds.some((id) => !/^[\w-]{1,128}$/.test(id))) throw new Error("bad ride id");
+  const rides: Json[] = [];
+  for (const id of rideIds) {
+    const ride = await getDoc(`rides/${id}`);
+    if (!ride) throw new Error("no ride");
+    if (ride.driverId !== uid) throw new Error("not your ride");
+    if (ride.alertsProcessed === true) continue;
+    await patchDoc(`rides/${id}`, { alertsProcessed: true });
+    rides.push(ride);
+  }
+  if (!rides.length) return { matched: 0, reason: "done" };
   const alerts = await activeAlerts();
-  // deno-lint-ignore no-explicit-any
-  const r = ride as any;
   let matched = 0;
   const notified = new Set<string>();
   for (const a of alerts) {
     const owner = String(a.uid ?? "");
     if (!owner || owner === uid || notified.has(owner)) continue;
-    if (!matches(a, r)) continue;
+    // deno-lint-ignore no-explicit-any
+    const hits = rides.filter((x) => matches(a, x)) as any[];
+    if (!hits.length) continue;
+    const r = hits[0], rideId = String(r._id);
+    // Never about someone they blocked.
+    if (await getDoc(`users/${owner}/blocks/${uid}`)) continue;
     if (r.myInstituteOnly === true) {
       const u = await getDoc(`users/${owner}`);
       if (u?.instituteId !== r.driverInstituteId) continue;
@@ -249,7 +273,7 @@ async function ridePosted(uid: string, body: Json) {
     const title = "🔔 A ride matches your alert";
     const text = `${r.origin?.label ?? "Pickup"} → ${r.destination?.label ?? "Campus"} · ` +
       new Date((r.departureAt as Date).getTime() + 5 * 3600 * 1000).toISOString().slice(11, 16) +
-      ` · ${r.seatsAvailable} seat(s)`;
+      ` · ${r.seatsAvailable} seat(s)` + (hits.length > 1 ? ` · and ${hits.length - 1} more day(s)` : "");
     await addDoc(`users/${owner}/inbox`, {
       fromUid: uid, title, body: text, rideId, kind: "alert", read: false, pushed: true, createdAt: new Date(),
     });
@@ -258,19 +282,74 @@ async function ridePosted(uid: string, body: Json) {
   return { matched };
 }
 
+async function removeAccount(uid: string) {
+  const bearer = async () => ({ Authorization: `Bearer ${await accessToken()}` });
+  // Provided to every Supabase Edge Function automatically.
+  const supa = Deno.env.get("SUPABASE_URL")!, key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const storage = (path: string, method: string, body: unknown) =>
+    fetch(`${supa}/storage/v1/object/${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${key}`, apikey: key, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const list = async (prefix: string) => {
+    const r = await storage("list/verification-docs", "POST", { prefix, limit: 1000 });
+    if (!r.ok) throw new Error(`storage list ${r.status}`);
+    return (await r.json()) as { name: string }[];
+  };
+  return await deleteAccount(uid, {
+    fs: FS,
+    token: accessToken,
+    deleteFiles: async (u) => {
+      const paths: string[] = [];
+      for (const layer of await list(u)) {
+        for (const f of await list(`${u}/${layer.name}`)) paths.push(`${u}/${layer.name}/${f.name}`);
+      }
+      if (!paths.length) return;
+      const r = await storage("verification-docs", "DELETE", { prefixes: paths });
+      if (!r.ok) throw new Error(`storage delete ${r.status}`);
+    },
+    deleteLive: async (u) => {
+      const r = await fetch(
+        `https://${PROJECT}-default-rtdb.asia-southeast1.firebasedatabase.app/liveRides/${u}.json`,
+        { method: "DELETE", headers: await bearer() },
+      );
+      if (!r.ok) throw new Error(`rtdb ${r.status}`);
+    },
+    deleteAuth: async (u) => {
+      const r = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:delete`, {
+        method: "POST",
+        headers: { ...(await bearer()), "Content-Type": "application/json" },
+        body: JSON.stringify({ localId: u }),
+      });
+      if (!r.ok) throw new Error(`auth delete ${r.status}`);
+    },
+  });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
     if (req.method !== "POST") return Response.json({ error: "POST only" }, { status: 405, headers: cors });
-    const uid = await callerUid(req);
+    const { uid, authTime, verified } = await caller(req);
     const body = await req.json() as Json;
+    if (body.action === "deleteAccount") {
+      if (Date.now() / 1000 - authTime > 600) throw new DeleteBlocked("Please sign in again to confirm.");
+      return Response.json(await removeAccount(uid), { headers: cors });
+    }
+    if (!verified) throw new Error("email not verified");
     const result = body.action === "notify"
       ? await notify(uid, body)
       : body.action === "ridePosted"
-      ? await ridePosted(uid, body)
+      ? await ridesPosted(uid, [body.rideId])
+      : body.action === "ridesPosted"
+      ? await ridesPosted(uid, (body.rideIds as unknown[]) ?? [])
       : (() => { throw new Error("unknown action"); })();
     return Response.json(result, { headers: cors });
   } catch (e) {
+    if (e instanceof DeleteBlocked) {
+      return Response.json({ error: e.message, userMessage: e.message }, { status: 409, headers: cors });
+    }
     console.error(e);
     return Response.json({ error: String((e as Error).message ?? e) }, { status: 400, headers: cors });
   }

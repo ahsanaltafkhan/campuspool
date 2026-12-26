@@ -7,7 +7,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   doc, getDoc, setDoc, updateDoc, addDoc, collection, query, where, getDocs,
-  writeBatch, Timestamp, serverTimestamp,
+  writeBatch, deleteDoc, Timestamp, serverTimestamp,
 } from 'firebase/firestore';
 
 let env;
@@ -191,4 +191,138 @@ test('verified driver can post a ride with a stored road route', async () => {
   await assertSucceeds(setDoc(doc(ctx('driver'), 'rides/r9'),
     { ...base, routePolyline: 'abc', routeMeters: 12000, routeSeconds: 1500 }));
   await assertFails(setDoc(doc(ctx('driver'), 'rides/r10'), { ...base, alertsProcessed: true }));
+});
+
+// ------------------------------------------------------- v1.2: seats & safety
+
+const inHours = (h) => Timestamp.fromMillis(Date.now() + h * 3600e3);
+const newRide = (over = {}) => ({
+  driverId: 'driver', driverName: 'Dee', driverInstituteId: 'fast-isb', vehicle,
+  status: 'open', seatsTotal: 2, seatsAvailable: 2, farePerSeat: 150,
+  womenOnly: false, myInstituteOnly: false, departureAt: inHours(3),
+  seatMap: { f: 'open', rl: 'female', rr: 'open' }, ...over,
+});
+
+async function seed(path, data) {
+  await env.withSecurityRulesDisabled((c) => setDoc(doc(c.firestore(), path), data));
+}
+
+function seatBatch(db, uid, name, genders, mapAfter, { available = 2, extra = {} } = {}) {
+  const n = Object.keys(genders).length;
+  const b = writeBatch(db);
+  b.set(doc(db, `rides/s1/bookings/${uid}`), {
+    rideId: 's1', riderId: uid, driverId: 'driver', riderName: name, riderInstituteId: 'fast-isb',
+    riderBadges: [], seats: n, status: 'requested', pinAttempts: 0, createdAt: serverTimestamp(),
+    seatGenders: genders, ...extra,
+  });
+  b.set(doc(db, `rides/s1/bookings/${uid}/secret/pin`), { pin: '4821', riderId: uid });
+  b.update(doc(db, 'rides/s1'), { seatsAvailable: available - n, seatTxRider: uid, seatMap: mapAfter });
+  return b.commit();
+}
+
+test('driver posts a seat map; empty seats must equal seats offered', async () => {
+  const db = ctx('driver');
+  await assertSucceeds(setDoc(doc(db, 'rides/n1'), newRide()));
+  await assertFails(setDoc(doc(db, 'rides/n2'), newRide({ seatsTotal: 3, seatsAvailable: 3 })));
+  await assertFails(setDoc(doc(db, 'rides/n3'), newRide({ seatMap: { f: 'open', rl: 'b_male', rr: 'open' } })));
+  await assertFails(setDoc(doc(db, 'rides/n4'), newRide({ seatMap: { f: 'open', p: 'open' } })));
+  await assertSucceeds(setDoc(doc(db, 'rides/n5'), newRide({
+    seatsTotal: 1, seatsAvailable: 1, seatMap: { f: 'luggage', rl: 'male', rr: 'open' } })));
+});
+
+test('bike has exactly one passenger seat', async () => {
+  const bike = { make: 'Honda', model: 'CD70', color: 'Red', plate: 'RIK-1', seats: 1, type: 'bike' };
+  await seed('users/driver', { displayName: 'Dee', instituteId: 'fast-isb', gender: 'male', suspended: false, verification: approvedAll, vehicle: bike });
+  const db = ctx('driver');
+  const base = { vehicle: bike, seatsTotal: 1, seatsAvailable: 1 };
+  await assertSucceeds(setDoc(doc(db, 'rides/b1'), newRide({ ...base, seatMap: { p: 'open' } })));
+  await assertFails(setDoc(doc(db, 'rides/b2'), newRide({ ...base, seatMap: { f: 'open' } })));
+  await assertFails(setDoc(doc(db, 'rides/b3'), newRide({ ...base, seatsTotal: 2, seatsAvailable: 2, seatMap: { p: 'open' } })));
+});
+
+test('rider books an exact seat, and everyone sees its gender', async () => {
+  await seed('rides/s1', newRide());
+  await assertSucceeds(seatBatch(ctx('rider'), 'rider', 'Ria', { f: 'female' }, { f: 'b_female', rl: 'female', rr: 'open' }));
+  const seen = (await getDoc(doc(ctx('rider2'), 'rides/s1'))).data();
+  if (seen.seatMap.f !== 'b_female') throw new Error('gender not visible');
+  // who booked stays private
+  await assertFails(getDoc(doc(ctx('rider2'), 'rides/s1/bookings/rider')));
+});
+
+test('rider cannot lie about gender, take a taken seat or touch other seats', async () => {
+  await seed('rides/s1', newRide());
+  const db = ctx('rider2'); // male
+  await assertFails(seatBatch(db, 'rider2', 'Ray', { f: 'female' }, { f: 'b_female', rl: 'female', rr: 'open' }));
+  await assertFails(seatBatch(db, 'rider2', 'Ray', { f: 'male' }, { f: 'b_female', rl: 'female', rr: 'open' }));
+  await assertFails(seatBatch(db, 'rider2', 'Ray', { rl: 'male' }, { f: 'open', rl: 'b_male', rr: 'open' }));
+  await assertFails(seatBatch(db, 'rider2', 'Ray', { f: 'male' }, { f: 'b_male', rl: 'open', rr: 'open' }));
+  await assertFails(seatBatch(db, 'rider2', 'Ray', { zz: 'male' }, { f: 'open', rl: 'female', rr: 'open' }));
+  // seat count without naming seats (what a pre-1.2 app would send)
+  await assertFails(seatBatch(db, 'rider2', 'Ray', {}, { f: 'open', rl: 'female', rr: 'open' }));
+  await assertSucceeds(seatBatch(db, 'rider2', 'Ray', { f: 'male', rr: 'female' }, { f: 'b_male', rl: 'female', rr: 'b_female' }));
+});
+
+test('releasing a seat frees exactly that seat', async () => {
+  await seed('rides/s1', newRide());
+  await assertSucceeds(seatBatch(ctx('rider'), 'rider', 'Ria', { f: 'female' }, { f: 'b_female', rl: 'female', rr: 'open' }));
+  const release = (db, status, extra, seatMap) => {
+    const b = writeBatch(db);
+    b.update(doc(db, 'rides/s1/bookings/rider'), { status, ...extra });
+    b.update(doc(db, 'rides/s1'), { seatsAvailable: 2, seatTxRider: 'rider', ...(seatMap ? { seatMap } : {}) });
+    return b.commit();
+  };
+  const freed = { f: 'open', rl: 'female', rr: 'open' };
+  const drv = ctx('driver'), rdr = ctx('rider');
+  await assertFails(release(rdr, 'cancelled', { cancelledAt: serverTimestamp() }, null));
+  await assertFails(release(rdr, 'cancelled', { cancelledAt: serverTimestamp() }, { ...freed, rl: 'open' }));
+  await assertSucceeds(release(drv, 'rejected', { respondedAt: serverTimestamp() }, freed));
+  // driver cannot edit the map on its own afterwards
+  await assertFails(updateDoc(doc(drv, 'rides/s1'), { seatMap: { f: 'male', rl: 'female', rr: 'open' } }));
+});
+
+test('women-only: companions must be female too', async () => {
+  await seed('rides/s1', newRide({ womenOnly: true }));
+  const db = ctx('rider');
+  await assertFails(seatBatch(db, 'rider', 'Ria', { f: 'female', rr: 'male' }, { f: 'b_female', rl: 'female', rr: 'b_male' }));
+  await assertSucceeds(seatBatch(db, 'rider', 'Ria', { f: 'female', rr: 'female' }, { f: 'b_female', rl: 'female', rr: 'b_female' }));
+});
+
+test('expired licence: no new rides, and none dated after expiry', async () => {
+  const drv = (licenseExpiresAt) => seed('users/driver', {
+    displayName: 'Dee', instituteId: 'fast-isb', gender: 'male', suspended: false, verification: approvedAll, vehicle, licenseExpiresAt });
+  const db = ctx('driver');
+  await drv(inHours(-1));
+  await assertFails(setDoc(doc(db, 'rides/l1'), newRide()));
+  await drv(inHours(24));
+  await assertSucceeds(setDoc(doc(db, 'rides/l2'), newRide()));
+  await assertFails(setDoc(doc(db, 'rides/l3'), newRide({ departureAt: inHours(48) })));
+  // changing the date needs a fresh review
+  await assertFails(updateDoc(doc(db, 'users/driver'), { licenseExpiresAt: inHours(9999) }));
+  await assertSucceeds(updateDoc(doc(db, 'users/driver'), { licenseExpiresAt: inHours(9999), 'verification.license': 'pending' }));
+});
+
+test('a repeating ride posts 20 dates in one batch', async () => {
+  const db = ctx('driver');
+  const b = writeBatch(db);
+  for (let i = 0; i < 20; i++) b.set(doc(db, `rides/w${i}`), newRide({ seriesId: 'w', departureAt: inHours(24 * (i + 1)) }));
+  await assertSucceeds(b.commit());
+});
+
+test('blocking stops bookings, chat and messages, and stays private', async () => {
+  await seed('rides/s1', newRide());
+  const after = { f: 'b_female', rl: 'female', rr: 'open' };
+  await assertSucceeds(seatBatch(ctx('rider'), 'rider', 'Ria', { f: 'female' }, after));
+  const say = (db, uid) => addDoc(collection(db, 'rides/s1/bookings/rider/messages'), { fromUid: uid, text: 'hi', createdAt: serverTimestamp() });
+  await assertSucceeds(say(ctx('rider'), 'rider'));
+  await assertSucceeds(setDoc(doc(ctx('driver'), 'users/driver/blocks/rider'), { name: 'Ria', createdAt: serverTimestamp() }));
+  await assertFails(getDoc(doc(ctx('rider'), 'users/driver/blocks/rider')));
+  await assertFails(say(ctx('rider'), 'rider'));
+  await assertFails(say(ctx('driver'), 'driver'));
+  await assertFails(addDoc(collection(ctx('rider'), 'users/driver/inbox'), {
+    fromUid: 'rider', title: 't', body: 'b', rideId: 's1', read: false, createdAt: serverTimestamp() }));
+  await seed('users/driver/blocks/rider2', { name: 'Ray' });
+  const two = { ...after, rr: 'b_male' };
+  await assertFails(seatBatch(ctx('rider2'), 'rider2', 'Ray', { rr: 'male' }, two, { available: 1 }));
+  await assertSucceeds(deleteDoc(doc(ctx('driver'), 'users/driver/blocks/rider2')));
+  await assertSucceeds(seatBatch(ctx('rider2'), 'rider2', 'Ray', { rr: 'male' }, two, { available: 1 }));
 });

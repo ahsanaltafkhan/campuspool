@@ -46,7 +46,7 @@ class NotificationService {
     _initialised = true;
     await _local.initialize(
       settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings('ic_stat_campuspool'),
       ),
       onDidReceiveNotificationResponse: (r) {
         final rideId = r.payload;

@@ -41,6 +41,9 @@ class PushRelay {
   Future<void> notify(String toUid, String inboxId) =>
       _call({'action': 'notify', 'toUid': toUid, 'inboxId': inboxId});
 
-  /// Tell the relay a ride was posted so it can match saved ride alerts.
-  Future<void> ridePosted(String rideId) => _call({'action': 'ridePosted', 'rideId': rideId});
+  /// Tell the relay rides were posted so it can match saved ride alerts. A
+  /// repeating ride sends all its ids at once: one alert, not one per day.
+  Future<void> ridesPosted(List<String> rideIds) => _call(rideIds.length == 1
+      ? {'action': 'ridePosted', 'rideId': rideIds.first}
+      : {'action': 'ridesPosted', 'rideIds': rideIds});
 }

@@ -13,12 +13,17 @@ import '../../core/widgets/states.dart';
 import '../../core/widgets/verification_badges.dart';
 import '../../models/app_user.dart';
 import '../../models/ride.dart';
+import '../../models/seat.dart';
 import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
 import '../discover/ride_card.dart';
 import '../map/osm_map.dart';
 import 'boarding_pin_card.dart';
 import 'book_sheet.dart';
+import '../../core/widgets/motion.dart';
+import '../seats/seat_dots.dart';
+import '../seats/vehicle_models.dart';
+import '../seats/vehicle_seat_view.dart';
 
 class RideDetailScreen extends ConsumerWidget {
   const RideDetailScreen({super.key, required this.rideId});
@@ -82,11 +87,12 @@ class _RideBody extends ConsumerWidget {
     final institutes = ref.watch(institutesProvider).value ?? const [];
     final rating = ref.watch(ratingSummaryProvider(ride.driverId)).value;
     final route = ref.watch(rideRouteProvider(ride)).value;
-    final confirmed = booking != null &&
+    final confirmed =
+        booking != null &&
         (booking.status == BookingStatus.accepted || booking.status == BookingStatus.boarded);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      padding: EdgeInsets.fromLTRB(pagePadding(context), 4, pagePadding(context), 32),
       children: [
         Hero(
           tag: ride.heroTag,
@@ -121,34 +127,44 @@ class _RideBody extends ConsumerWidget {
                 ),
                 children: [
                   const AppTileLayer(),
-                  PolylineLayer(polylines: [
-                    routePolyline(
-                      route?.points ?? [ride.origin.latLng, ride.destination.latLng],
-                      color: ride.womenOnly ? AppColors.pink : context.tint,
-                      dashed: route == null || route.estimated,
-                    ),
-                  ]),
-                  MarkerLayer(markers: [
-                    Marker(
-                      point: ride.origin.latLng,
-                      width: 30,
-                      height: 30,
-                      child: const PinMarker(color: AppColors.green, icon: Icons.trip_origin_rounded),
-                    ),
-                    if (booking?.pickup != null)
-                      Marker(
-                        point: booking!.pickup!.latLng,
-                        width: 28,
-                        height: 28,
-                        child: const PinMarker(color: AppColors.orange, icon: Icons.person_pin_circle_rounded),
+                  PolylineLayer(
+                    polylines: [
+                      routePolyline(
+                        route?.points ?? [ride.origin.latLng, ride.destination.latLng],
+                        color: ride.womenOnly ? AppColors.pink : context.tint,
+                        dashed: route == null || route.estimated,
                       ),
-                    Marker(
-                      point: ride.destination.latLng,
-                      width: 30,
-                      height: 30,
-                      child: const PinMarker(color: AppColors.red, icon: Icons.school_rounded),
-                    ),
-                  ]),
+                    ],
+                  ),
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: ride.origin.latLng,
+                        width: 30,
+                        height: 30,
+                        child: const PinMarker(
+                          color: AppColors.green,
+                          icon: Icons.trip_origin_rounded,
+                        ),
+                      ),
+                      if (booking?.pickup != null)
+                        Marker(
+                          point: booking!.pickup!.latLng,
+                          width: 28,
+                          height: 28,
+                          child: const PinMarker(
+                            color: AppColors.orange,
+                            icon: Icons.person_pin_circle_rounded,
+                          ),
+                        ),
+                      Marker(
+                        point: ride.destination.latLng,
+                        width: 30,
+                        height: 30,
+                        child: const PinMarker(color: AppColors.red, icon: Icons.school_rounded),
+                      ),
+                    ],
+                  ),
                   const OsmAttribution(),
                 ],
               ),
@@ -164,15 +180,24 @@ class _RideBody extends ConsumerWidget {
               route == null
                   ? 'Finding the road route…'
                   : '${formatDistance(route.meters.toDouble())} · about ${route.duration.inMinutes} min'
-                      '${route.estimated ? ' (estimate)' : ' by road'}',
+                        '${route.estimated ? ' (estimate)' : ' by road'}',
               style: TextStyle(color: context.secondaryLabel).tabularFigures,
             ),
           ],
         ),
         const SizedBox(height: 16),
+        // ---- seats: who sits where (gender only, never names)
+        if (ride.seatMap != null) ...[
+          EntranceFade(
+            index: 2,
+            child: _SeatCard(ride: ride, me: me, booking: booking, isDriver: isDriver),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (ride.seriesId != null) _SeriesStrip(ride: ride),
         // ---- driver card (tap for full profile)
         EntranceFade(
-          index: 2,
+          index: 3,
           child: Card(
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -190,9 +215,14 @@ class _RideBody extends ConsumerWidget {
                         CircleAvatar(
                           radius: 22,
                           backgroundColor: context.tint.withValues(alpha: 0.15),
-                          child: Text(ride.driverName.isEmpty ? '?' : ride.driverName[0],
-                              style: TextStyle(
-                                  fontSize: 18, color: context.tint, fontWeight: FontWeight.w700)),
+                          child: Text(
+                            ride.driverName.isEmpty ? '?' : ride.driverName[0],
+                            style: TextStyle(
+                              fontSize: 18,
+                              color: context.tint,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -204,14 +234,20 @@ class _RideBody extends ConsumerWidget {
                                 rating != null && rating.count > 0
                                     ? '★ ${rating.average.toStringAsFixed(1)} · ${rating.count} rating${rating.count == 1 ? '' : 's'}'
                                     : 'New driver',
-                                style: TextStyle(color: context.secondaryLabel, fontSize: 13)
-                                    .tabularFigures,
+                                style: TextStyle(
+                                  color: context.secondaryLabel,
+                                  fontSize: 13,
+                                ).tabularFigures,
                               ),
                             ],
                           ),
                         ),
                         Text('Profile', style: TextStyle(color: context.tint)),
-                        Icon(CupertinoIcons.chevron_forward, size: 16, color: context.tertiaryLabel),
+                        Icon(
+                          CupertinoIcons.chevron_forward,
+                          size: 16,
+                          color: context.tertiaryLabel,
+                        ),
                       ],
                     ),
                     const SizedBox(height: 10),
@@ -222,9 +258,10 @@ class _RideBody extends ConsumerWidget {
                         spacing: 6,
                         runSpacing: 6,
                         children: [
-                          for (final e in (rating.tagCounts.entries.toList()
-                                ..sort((a, b) => b.value.compareTo(a.value)))
-                              .take(4))
+                          for (final e
+                              in (rating.tagCounts.entries.toList()
+                                    ..sort((a, b) => b.value.compareTo(a.value)))
+                                  .take(4))
                             Pill('${e.key} · ${e.value}', color: AppColors.gray),
                         ],
                       ),
@@ -232,7 +269,7 @@ class _RideBody extends ConsumerWidget {
                     Divider(height: 24, color: context.separator),
                     Row(
                       children: [
-                        Icon(CupertinoIcons.car_detailed, size: 20, color: context.tint),
+                        Icon(vehicleIcon(ride.vehicle.type), size: 20, color: context.tint),
                         const SizedBox(width: 8),
                         Expanded(child: Text(ride.vehicle.title)),
                         Text(
@@ -265,6 +302,117 @@ class _RideBody extends ConsumerWidget {
         else
           _RiderActions(ride: ride, me: me, booking: booking),
       ],
+    );
+  }
+}
+
+class _SeatCard extends StatelessWidget {
+  const _SeatCard({required this.ride, required this.me, this.booking, required this.isDriver});
+  final Ride ride;
+  final AppUser me;
+  final Booking? booking;
+  final bool isDriver;
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = booking != null && booking!.status.holdsSeat ? booking! : null;
+    final canPick =
+        !isDriver && mine == null && !ride.vehicle.isBike && bookingBlockReason(ride, me) == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          mine != null
+              ? 'Your seat: ${mine.seatLabels ?? '${mine.seats}'}'
+              : canPick
+              ? 'Tap a seat to book it'
+              : 'Seats',
+          style: context.text.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        VehicleSeatView(
+          type: ride.vehicle.type,
+          seats: ride.seatMap!,
+          selected: mine?.seatGenders ?? const {},
+          bodyColor: vehicleColor(ride.vehicle.color),
+          onSeatTap: canPick
+              ? (id) {
+                  final fill = ride.seatMap![id]!;
+                  if (fill.isOpen) {
+                    showBookSheet(context, ride, seat: id);
+                  } else {
+                    showSnack(context, '${SeatIds.label(id)}: ${fill.label.toLowerCase()}');
+                  }
+                }
+              : null,
+        ),
+      ],
+    );
+  }
+}
+
+/// Other upcoming dates of a repeating ride.
+class _SeriesStrip extends ConsumerWidget {
+  const _SeriesStrip({required this.ride});
+  final Ride ride;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final others = (ref.watch(seriesProvider(ride.seriesId!)).value ?? const <Ride>[])
+        .where(
+          (r) =>
+              r.id != ride.id &&
+              r.status == RideStatus.open &&
+              r.departureAt.isAfter(DateTime.now()),
+        )
+        .toList();
+    if (others.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Also runs on', style: context.text.titleMedium),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final r in others)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Pressable(
+                      onTap: () => context.push('/ride/${r.id}'),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: context.cardColor,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              formatDeparture(r.departureAt).split(' · ').first,
+                              style: const TextStyle(fontWeight: FontWeight.w600).tabularFigures,
+                            ),
+                            Text(
+                              r.seatsAvailable == 0 ? 'Full' : '${r.seatsAvailable} left',
+                              style: TextStyle(
+                                color: context.secondaryLabel,
+                                fontSize: 12.5,
+                              ).tabularFigures,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -304,7 +452,8 @@ class _RiderActionsState extends ConsumerState<_RiderActions> {
 
     if (b != null && (b.status.holdsSeat || b.status == BookingStatus.completed)) {
       final pin = ref.watch(myPinProvider(ride.id)).value;
-      final canChat = b.status == BookingStatus.requested ||
+      final canChat =
+          b.status == BookingStatus.requested ||
           b.status == BookingStatus.accepted ||
           b.status == BookingStatus.boarded;
       return Column(
@@ -319,20 +468,28 @@ class _RiderActionsState extends ConsumerState<_RiderActions> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Counter-offer from ${ride.driverName.split(' ').first}',
-                        style: context.text.titleMedium),
+                    Text(
+                      'Counter-offer from ${ride.driverName.split(' ').first}',
+                      style: context.text.titleMedium,
+                    ),
                     const SizedBox(height: 4),
-                    Text('${formatPkr(b.counterFare!)} per seat'
-                        '${b.offerFare != null ? ' (you offered ${formatPkr(b.offerFare!)})' : ''}',
-                        style: TextStyle(color: context.secondaryLabel).tabularFigures),
+                    Text(
+                      '${formatPkr(b.counterFare!)} per seat'
+                      '${b.offerFare != null ? ' (you offered ${formatPkr(b.offerFare!)})' : ''}',
+                      style: TextStyle(color: context.secondaryLabel).tabularFigures,
+                    ),
                     const SizedBox(height: 10),
                     FilledButton(
                       onPressed: _busy
                           ? null
-                          : () => _run(() => repo.acceptCounter(ride, b, widget.me.displayName),
-                              success: 'Price agreed — the driver will confirm your seat.'),
-                      child: Text('Accept ${formatPkr(b.counterFare!)}/seat',
-                          style: const TextStyle().tabularFigures),
+                          : () => _run(
+                              () => repo.acceptCounter(ride, b, widget.me.displayName),
+                              success: 'Price agreed — the driver will confirm your seat.',
+                            ),
+                      child: Text(
+                        'Accept ${formatPkr(b.counterFare!)}/seat',
+                        style: const TextStyle().tabularFigures,
+                      ),
                     ),
                   ],
                 ),
@@ -370,9 +527,9 @@ class _RiderActionsState extends ConsumerState<_RiderActions> {
               onPressed: _busy
                   ? null
                   : () => _run(
-                        () => repo.cancelBooking(rideId: ride.id, riderId: widget.me.uid),
-                        success: 'Booking cancelled — seats released.',
-                      ),
+                      () => repo.cancelBooking(rideId: ride.id, riderId: widget.me.uid),
+                      success: 'Booking cancelled — seats released.',
+                    ),
               child: const Text('Cancel booking', style: TextStyle(color: AppColors.red)),
             ),
           ],
@@ -384,7 +541,8 @@ class _RiderActionsState extends ConsumerState<_RiderActions> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (b != null && (b.status == BookingStatus.rejected || b.status == BookingStatus.cancelled))
+        if (b != null &&
+            (b.status == BookingStatus.rejected || b.status == BookingStatus.cancelled))
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: _StatusBanner(booking: b, listed: ride.farePerSeat),
@@ -392,7 +550,9 @@ class _RiderActionsState extends ConsumerState<_RiderActions> {
         FilledButton(
           onPressed: reason != null ? null : () => showBookSheet(context, ride),
           child: Text(
-            ride.maxOffer > ride.minOffer
+            ride.seatMap != null && !ride.vehicle.isBike
+                ? 'Choose a seat'
+                : ride.maxOffer > ride.minOffer
                 ? 'Request a seat or make an offer'
                 : 'Request a seat · ${formatPkr(ride.farePerSeat)}',
             style: const TextStyle().tabularFigures,
@@ -400,7 +560,11 @@ class _RiderActionsState extends ConsumerState<_RiderActions> {
         ),
         if (reason != null) ...[
           const SizedBox(height: 8),
-          Text(reason, textAlign: TextAlign.center, style: const TextStyle(color: AppColors.orange)),
+          Text(
+            reason,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.orange),
+          ),
           if (!widget.me.canBook)
             CupertinoButton(
               onPressed: () => context.push('/verification'),
@@ -422,24 +586,38 @@ class _StatusBanner extends StatelessWidget {
     final fare = booking.agreedFare(listed);
     final (color, icon, text) = switch (booking.status) {
       BookingStatus.requested => (
-          AppColors.orange,
-          CupertinoIcons.hourglass,
-          booking.offerFare != null
-              ? 'You offered ${formatPkr(booking.offerFare!)}/seat for ${booking.seats} seat(s) — waiting for the driver.'
-              : 'Requested ${booking.seats} seat(s) — waiting for the driver.'
-        ),
+        AppColors.orange,
+        CupertinoIcons.hourglass,
+        booking.offerFare != null
+            ? 'You offered ${formatPkr(booking.offerFare!)}/seat for ${booking.seats} seat(s) — waiting for the driver.'
+            : 'Requested ${booking.seats} seat(s) — waiting for the driver.',
+      ),
       BookingStatus.accepted => (
-          AppColors.green,
-          CupertinoIcons.checkmark_seal_fill,
-          'Confirmed at ${formatPkr(fare)}/seat. Show your PIN when you board.'
-        ),
-      BookingStatus.boarded => (AppColors.blue, Icons.airline_seat_recline_normal_rounded,
-          'On board. Have a safe ride.'),
-      BookingStatus.completed => (AppColors.green, CupertinoIcons.flag_fill,
-          'Ride completed · ${formatPkr(fare * booking.seats)} total.'),
-      BookingStatus.rejected => (AppColors.red, CupertinoIcons.xmark_circle_fill,
-          'The driver declined your last request.'),
-      BookingStatus.cancelled => (AppColors.gray, CupertinoIcons.xmark_circle, 'You cancelled this booking.'),
+        AppColors.green,
+        CupertinoIcons.checkmark_seal_fill,
+        'Confirmed at ${formatPkr(fare)}/seat'
+            '${booking.seatLabels == null ? '' : ' · ${booking.seatLabels}'}. Show your PIN when you board.',
+      ),
+      BookingStatus.boarded => (
+        AppColors.blue,
+        Icons.airline_seat_recline_normal_rounded,
+        'On board. Have a safe ride.',
+      ),
+      BookingStatus.completed => (
+        AppColors.green,
+        CupertinoIcons.flag_fill,
+        'Ride completed · ${formatPkr(fare * booking.seats)} total.',
+      ),
+      BookingStatus.rejected => (
+        AppColors.red,
+        CupertinoIcons.xmark_circle_fill,
+        'The driver declined your last request.',
+      ),
+      BookingStatus.cancelled => (
+        AppColors.gray,
+        CupertinoIcons.xmark_circle,
+        'You cancelled this booking.',
+      ),
       BookingStatus.noShow => (AppColors.red, Icons.person_off_rounded, 'Marked as no-show.'),
     };
     return Container(

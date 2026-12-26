@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'app_user.dart';
+import 'seat.dart';
 
 class Place {
   const Place({required this.label, required this.lat, required this.lng, this.instituteId});
@@ -64,6 +65,8 @@ class Ride {
     this.routePolyline,
     this.routeMeters,
     this.routeSeconds,
+    this.seatMap,
+    this.seriesId,
   });
 
   final String id;
@@ -95,6 +98,12 @@ class Ride {
   final int? routeMeters;
   final int? routeSeconds;
 
+  /// Seat id → occupancy. Null on rides posted before v1.2.
+  final SeatMap? seatMap;
+
+  /// Shared by all dates of a repeating ride.
+  final String? seriesId;
+
   String get heroTag => 'ride-card-$id';
 
   /// Lowest price a rider may offer (inDrive-style), and the highest.
@@ -124,6 +133,8 @@ class Ride {
       routePolyline: m['routePolyline'] as String?,
       routeMeters: (m['routeMeters'] as num?)?.toInt(),
       routeSeconds: (m['routeSeconds'] as num?)?.toInt(),
+      seatMap: parseSeatMap(m['seatMap']),
+      seriesId: m['seriesId'] as String?,
     );
   }
 }
@@ -171,6 +182,7 @@ class Booking {
     this.rideFrom,
     this.rideTo,
     this.departureAt,
+    this.seatGenders = const {},
   });
 
   final String rideId;
@@ -200,6 +212,13 @@ class Booking {
   final String? rideTo;
   final DateTime? departureAt;
 
+  /// Seats this booking holds → gender of the person in each.
+  final Map<String, String> seatGenders;
+
+  String? get seatLabels => seatGenders.isEmpty
+      ? null
+      : seatGenders.keys.map(SeatIds.label).join(', ');
+
   /// Price per seat the rider will pay if accepted now.
   int agreedFare(int listed) => offerFare ?? farePerSeat ?? listed;
 
@@ -224,6 +243,7 @@ class Booking {
         rideFrom: rideFrom,
         rideTo: rideTo,
         departureAt: departureAt,
+        seatGenders: seatGenders,
       );
 
   factory Booking.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -249,6 +269,7 @@ class Booking {
       rideFrom: m['rideFrom'] as String?,
       rideTo: m['rideTo'] as String?,
       departureAt: (m['departureAt'] as Timestamp?)?.toDate(),
+      seatGenders: Map<String, String>.from(m['seatGenders'] as Map? ?? const {}),
     );
   }
 }

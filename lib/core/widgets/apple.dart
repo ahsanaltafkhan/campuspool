@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
+import 'motion.dart';
 
 /// Page with an iOS large title that collapses into the navigation bar as
 /// you scroll (like Settings, Mail, Wallet).
@@ -36,12 +37,20 @@ class LargeTitlePage extends StatelessWidget {
       backgroundColor: context.groupedBackground.withValues(alpha: 0.86),
       stretch: true,
     );
+    // Centre the content on tablets and landscape phones.
+    final side = pagePadding(context, min: 0);
     return CustomScrollView(
       physics: const BouncingScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: [
         bar,
         if (onRefresh != null) CupertinoSliverRefreshControl(onRefresh: onRefresh),
-        ...slivers,
+        for (final s in slivers)
+          side == 0
+              ? s
+              : SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: side),
+                  sliver: s,
+                ),
       ],
     );
   }
@@ -68,10 +77,12 @@ class InsetGroup extends StatelessWidget {
     for (var i = 0; i < children.length; i++) {
       rows.add(children[i]);
       if (i < children.length - 1) {
-        rows.add(Padding(
-          padding: const EdgeInsets.only(left: 58),
-          child: Divider(height: 0.5, thickness: 0.5, color: context.separator),
-        ));
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(left: 58),
+            child: Divider(height: 0.5, thickness: 0.5, color: context.separator),
+          ),
+        );
       }
     }
     return Padding(
@@ -82,9 +93,10 @@ class InsetGroup extends StatelessWidget {
           if (header != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 7),
-              child: Text(header!.toUpperCase(),
-                  style: TextStyle(
-                      color: context.secondaryLabel, fontSize: 13, letterSpacing: -0.1)),
+              child: Text(
+                header!.toUpperCase(),
+                style: TextStyle(color: context.secondaryLabel, fontSize: 13, letterSpacing: -0.1),
+              ),
             ),
           ClipRRect(
             borderRadius: BorderRadius.circular(12),
@@ -96,8 +108,7 @@ class InsetGroup extends StatelessWidget {
           if (footer != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 7, 16, 0),
-              child: Text(footer!,
-                  style: TextStyle(color: context.secondaryLabel, fontSize: 13)),
+              child: Text(footer!, style: TextStyle(color: context.secondaryLabel, fontSize: 13)),
             ),
         ],
       ),
@@ -114,14 +125,11 @@ class AppIconTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        width: size,
-        height: size,
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(size * 0.24),
-        ),
-        child: Icon(icon, color: Colors.white, size: size * 0.6),
-      );
+    width: size,
+    height: size,
+    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(size * 0.24)),
+    child: Icon(icon, color: Colors.white, size: size * 0.6),
+  );
 }
 
 /// A row inside an [InsetGroup].
@@ -167,8 +175,10 @@ class AppleRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(14, 9, 12, 9),
           child: Row(
             children: [
-              if (leading != null) ...[leading!, const SizedBox(width: 14)]
-              else if (icon != null) ...[
+              if (leading != null) ...[
+                leading!,
+                const SizedBox(width: 14),
+              ] else if (icon != null) ...[
                 AppIconTile(icon!, color: iconColor),
                 const SizedBox(width: 14),
               ],
@@ -177,18 +187,22 @@ class AppleRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(title,
-                        style: TextStyle(
-                          fontSize: 17,
-                          letterSpacing: -0.3,
-                          color: destructive
-                              ? (context.isDark ? AppColors.redDark : AppColors.red)
-                              : null,
-                        )),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        letterSpacing: -0.3,
+                        color: destructive
+                            ? (context.isDark ? AppColors.redDark : AppColors.red)
+                            : null,
+                      ),
+                    ),
                     if (subtitle != null) ...[
                       const SizedBox(height: 2),
-                      Text(subtitle!,
-                          style: TextStyle(fontSize: 13, color: context.secondaryLabel)),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(fontSize: 13, color: context.secondaryLabel),
+                      ),
                     ],
                   ],
                 ),
@@ -196,16 +210,20 @@ class AppleRow extends StatelessWidget {
               if (value != null)
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
-                  child: Text(value!,
-                      style: TextStyle(fontSize: 17, color: context.secondaryLabel)
-                          .tabularFigures),
+                  child: Text(
+                    value!,
+                    style: TextStyle(fontSize: 17, color: context.secondaryLabel).tabularFigures,
+                  ),
                 ),
               ?trailing,
               if (showChevron)
                 Padding(
                   padding: const EdgeInsets.only(left: 6),
-                  child: Icon(CupertinoIcons.chevron_forward,
-                      size: 17, color: context.tertiaryLabel),
+                  child: Icon(
+                    CupertinoIcons.chevron_forward,
+                    size: 17,
+                    color: context.tertiaryLabel,
+                  ),
                 ),
             ],
           ),
@@ -225,27 +243,29 @@ class Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: filled ? color : color.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(20),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      color: filled ? color : color.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 13, color: filled ? Colors.white : color),
+          const SizedBox(width: 3),
+        ],
+        Text(
+          label,
+          style: TextStyle(
+            color: filled ? Colors.white : color,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(icon, size: 13, color: filled ? Colors.white : color),
-              const SizedBox(width: 3),
-            ],
-            Text(label,
-                style: TextStyle(
-                  color: filled ? Colors.white : color,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                )),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 }
 
 /// Staggered fade + rise entrance used on first appearance of lists/cards.
@@ -260,10 +280,11 @@ class EntranceFade extends StatefulWidget {
 }
 
 class _EntranceFadeState extends State<EntranceFade> with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 520));
-  late final Animation<double> _t =
-      CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 520),
+  );
+  late final Animation<double> _t = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
 
   @override
   void initState() {
@@ -287,16 +308,13 @@ class _EntranceFadeState extends State<EntranceFade> with SingleTickerProviderSt
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-        animation: _t,
-        child: widget.child,
-        builder: (_, child) => Opacity(
-          opacity: _t.value,
-          child: Transform.translate(
-            offset: Offset(0, (1 - _t.value) * widget.offset),
-            child: child,
-          ),
-        ),
-      );
+    animation: _t,
+    child: widget.child,
+    builder: (_, child) => Opacity(
+      opacity: _t.value,
+      child: Transform.translate(offset: Offset(0, (1 - _t.value) * widget.offset), child: child),
+    ),
+  );
 }
 
 /// Shows an iOS-style action sheet and returns the chosen value.
@@ -306,23 +324,22 @@ Future<T?> showActionSheet<T>(
   String? message,
   required Map<T, String> actions,
   T? destructive,
-}) =>
-    showCupertinoModalPopup<T>(
-      context: context,
-      builder: (ctx) => CupertinoActionSheet(
-        title: title == null ? null : Text(title),
-        message: message == null ? null : Text(message),
-        actions: [
-          for (final e in actions.entries)
-            CupertinoActionSheetAction(
-              isDestructiveAction: e.key == destructive,
-              onPressed: () => Navigator.pop(ctx, e.key),
-              child: Text(e.value),
-            ),
-        ],
-        cancelButton: CupertinoActionSheetAction(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
+}) => showCupertinoModalPopup<T>(
+  context: context,
+  builder: (ctx) => CupertinoActionSheet(
+    title: title == null ? null : Text(title),
+    message: message == null ? null : Text(message),
+    actions: [
+      for (final e in actions.entries)
+        CupertinoActionSheetAction(
+          isDestructiveAction: e.key == destructive,
+          onPressed: () => Navigator.pop(ctx, e.key),
+          child: Text(e.value),
         ),
-      ),
-    );
+    ],
+    cancelButton: CupertinoActionSheetAction(
+      onPressed: () => Navigator.pop(ctx),
+      child: const Text('Cancel'),
+    ),
+  ),
+);

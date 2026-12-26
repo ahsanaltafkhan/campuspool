@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../core/constants/islamabad_institutes.dart';
+import '../core/constants/legal.dart';
+import '../core/utils/repeat.dart';
 import '../models/app_user.dart';
 import '../models/institute.dart';
 import '../models/verification.dart';
@@ -53,7 +55,12 @@ class UserRepository {
       verification[VerificationLayer.institute.key] = 'approved';
     }
     // Email stays in the owner-only private doc, never on the public profile.
-    await privateRef(uid).set({'email': email.toLowerCase()}, SetOptions(merge: true));
+    await privateRef(uid).set({
+      'email': email.toLowerCase(),
+      // Record of consent to the Terms and Privacy Policy shown at sign-up.
+      'termsVersion': legalVersion,
+      'termsAcceptedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
     await userRef(uid).set({
       'displayName': displayName.trim(),
       'instituteId': institute.id,
@@ -70,6 +77,26 @@ class UserRepository {
         if (displayName != null) 'displayName': displayName.trim(),
         'wantsToDrive': ?wantsToDrive,
       });
+
+  /// Expiry typed as text before v1.2 (owner-only document).
+  Future<DateTime?> legacyLicenseExpiry(String uid) async =>
+      parseExpiry((await privateRef(uid).get()).data()?['licenseExpiry'] as String?);
+
+  // ---------------------------------------------------------------- blocks
+
+  CollectionReference<Map<String, dynamic>> _blocks(String uid) =>
+      userRef(uid).collection('blocks');
+
+  /// People [uid] has blocked: uid → name. Private to the owner.
+  Stream<Map<String, String>> watchBlocks(String uid) => _blocks(uid)
+      .snapshots()
+      .map((q) => {for (final d in q.docs) d.id: d.data()['name'] as String? ?? 'Student'});
+
+  Future<void> block(String uid, String other, String name) => _blocks(uid)
+      .doc(other)
+      .set({'name': name, 'createdAt': FieldValue.serverTimestamp()});
+
+  Future<void> unblock(String uid, String other) => _blocks(uid).doc(other).delete();
 
   Future<List<TrustedContact>> trustedContacts(String uid) async {
     final s = await privateRef(uid).get();

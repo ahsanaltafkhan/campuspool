@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CampusPool – Delete your account</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>.legal { max-width: 560px; line-height: 1.6; } .legal li { margin: 6px 0; } form { margin-top: 18px; } label { display: grid; gap: 4px; }</style>
+</head>
+<body>
+<main class="legal">
+  <h1>Delete your CampusPool account</h1>
+  <p>In the app: <strong>Profile → Delete Account</strong>. If you no longer have the app, use the form below.</p>
+  <ul>
+    <li><strong>Deleted straight away:</strong> your profile, ID photos, selfie, licence and vehicle photos, trusted contacts, ride alerts, notifications and your chat messages.</li>
+    <li><strong>Kept without your name:</strong> past rides, for the other people on them.</li>
+    <li><strong>Kept:</strong> safety reports and SOS records, to protect other students.</li>
+  </ul>
+  <p>Cancel upcoming rides and bookings first. This can't be undone.</p>
+  <form id="form" class="card">
+    <label>Email <input id="email" type="email" autocomplete="username" required></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <label>Type DELETE to confirm <input id="confirm" autocomplete="off" pattern="DELETE" required></label>
+    <button id="go">Delete my account permanently</button>
+    <p id="msg" role="status"></p>
+  </form>
+  <p><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms of Use</a></p>
+</main>
+<script type="module" src="delete-account.js"></script>
+</body>
+</html>

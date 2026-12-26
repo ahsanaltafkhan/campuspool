@@ -33,13 +33,18 @@ class HomeShell extends ConsumerWidget {
                 opacity: i == tab ? 1 : 0,
                 duration: reduce ? Duration.zero : const Duration(milliseconds: 220),
                 curve: Curves.easeOut,
-                child: TickerMode(
-                  enabled: i == tab,
-                  // Hidden tabs must not take part in Hero flights (the same
-                  // ride card can exist on two tabs).
-                  child: HeroMode(
+                child: AnimatedScale(
+                  scale: i == tab || reduce ? 1 : .975,
+                  duration: const Duration(milliseconds: 320),
+                  curve: Curves.easeOutCubic,
+                  child: TickerMode(
                     enabled: i == tab,
-                    child: ExcludeSemantics(excluding: i != tab, child: _tabs[i]),
+                    // Hidden tabs must not take part in Hero flights (the same
+                    // ride card can exist on two tabs).
+                    child: HeroMode(
+                      enabled: i == tab,
+                      child: ExcludeSemantics(excluding: i != tab, child: _tabs[i]),
+                    ),
                   ),
                 ),
               ),

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -17,7 +16,7 @@ import '../../models/app_user.dart';
 import '../../models/ride.dart';
 import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
-import '../../services/settings_service.dart';
+import '../../providers/tracking_provider.dart';
 import '../map/osm_map.dart';
 import 'sos_sheet.dart';
 
@@ -53,10 +52,8 @@ class _LiveBody extends ConsumerStatefulWidget {
 
 class _LiveBodyState extends ConsumerState<_LiveBody> {
   final _map = MapController();
-  StreamSubscription<Position>? _publisher;
   Timer? _ticker;
   bool _follow = true;
-  String? _publishError;
 
   bool get _isDriver => widget.ride.driverId == widget.me.uid;
 
@@ -66,44 +63,10 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
     _ticker = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted) setState(() {});
     });
-    if (_isDriver && widget.ride.status == RideStatus.active) _startPublishing();
-  }
-
-  @override
-  void didUpdateWidget(covariant _LiveBody old) {
-    super.didUpdateWidget(old);
-    if (_isDriver) {
-      if (widget.ride.status == RideStatus.active && _publisher == null) _startPublishing();
-      if (widget.ride.status != RideStatus.active) _stopPublishing();
-    }
-  }
-
-  Future<void> _startPublishing() async {
-    final loc = ref.read(locationServiceProvider);
-    final err = await loc.ensurePermission();
-    if (err != null) {
-      if (mounted) setState(() => _publishError = err);
-      return;
-    }
-    _publisher = loc.startPublishing(
-      rideId: widget.ride.id,
-      driverId: widget.me.uid,
-      lowData: ref.read(settingsProvider).lowData,
-      onError: (e) {
-        if (mounted) setState(() => _publishError = friendlyError(e));
-      },
-    );
-    if (mounted) setState(() => _publishError = null);
-  }
-
-  void _stopPublishing() {
-    _publisher?.cancel();
-    _publisher = null;
   }
 
   @override
   void dispose() {
-    _stopPublishing();
     _ticker?.cancel();
     super.dispose();
   }
@@ -111,6 +74,7 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
   @override
   Widget build(BuildContext context) {
     final ride = widget.ride;
+    final tracking = _isDriver ? ref.watch(trackingProvider) : const Tracking();
     final live = ref.watch(livePositionProvider((ride.driverId, ride.id))).value;
     final booking = _isDriver ? null : ref.watch(myBookingProvider(ride.id)).value;
     final boarded = _isDriver || booking?.status == BookingStatus.boarded;
@@ -168,42 +132,54 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
             ),
             children: [
               const AppTileLayer(),
-              PolylineLayer(polylines: [
-                if (route != null && !route.estimated)
-                  routePolyline(route.points, color: context.tint.withValues(alpha: 0.35), width: 6),
-                if (remaining != null)
-                  routePolyline(remaining, color: context.tint, width: 6)
-                else
-                  routePolyline([car ?? ride.origin.latLng, target], color: context.tint, dashed: true),
-              ]),
-              MarkerLayer(markers: [
-                Marker(
-                  point: ride.origin.latLng,
-                  width: 28,
-                  height: 28,
-                  child: const PinMarker(color: AppColors.green, icon: Icons.trip_origin_rounded),
-                ),
-                Marker(
-                  point: ride.destination.latLng,
-                  width: 30,
-                  height: 30,
-                  child: const PinMarker(color: AppColors.red, icon: Icons.school_rounded),
-                ),
-                if (car != null)
+              PolylineLayer(
+                polylines: [
+                  if (route != null && !route.estimated)
+                    routePolyline(
+                      route.points,
+                      color: context.tint.withValues(alpha: 0.35),
+                      width: 6,
+                    ),
+                  if (remaining != null)
+                    routePolyline(remaining, color: context.tint, width: 6)
+                  else
+                    routePolyline(
+                      [car ?? ride.origin.latLng, target],
+                      color: context.tint,
+                      dashed: true,
+                    ),
+                ],
+              ),
+              MarkerLayer(
+                markers: [
                   Marker(
-                    point: car,
-                    width: 44,
-                    height: 44,
-                    child: Transform.rotate(
-                      angle: (live?.heading ?? 0) * 3.14159 / 180,
-                      child: const PinMarker(
-                        color: AppColors.blue,
-                        icon: Icons.navigation_rounded,
-                        label: 'Driver location',
+                    point: ride.origin.latLng,
+                    width: 28,
+                    height: 28,
+                    child: const PinMarker(color: AppColors.green, icon: Icons.trip_origin_rounded),
+                  ),
+                  Marker(
+                    point: ride.destination.latLng,
+                    width: 30,
+                    height: 30,
+                    child: const PinMarker(color: AppColors.red, icon: Icons.school_rounded),
+                  ),
+                  if (car != null)
+                    Marker(
+                      point: car,
+                      width: 44,
+                      height: 44,
+                      child: Transform.rotate(
+                        angle: (live?.heading ?? 0) * 3.14159 / 180,
+                        child: const PinMarker(
+                          color: AppColors.blue,
+                          icon: Icons.navigation_rounded,
+                          label: 'Driver location',
+                        ),
                       ),
                     ),
-                  ),
-              ]),
+                ],
+              ),
               const OsmAttribution(),
             ],
           ),
@@ -235,18 +211,26 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
                       Expanded(
                         child: Text(
                           _isDriver
-                              ? (_publishError ??
-                                  (ride.status == RideStatus.active
-                                      ? 'Sharing live location'
-                                      : 'Start the ride to share location'))
+                              ? (tracking.error ??
+                                    (ride.status == RideStatus.active
+                                        ? 'Sharing live, even in background'
+                                        : 'Start the ride to share location'))
                               : (live == null
-                                  ? 'Waiting for driver location…'
-                                  : 'Updated ${formatCountdown(age!).replaceAll('now', '0s')} ago'),
+                                    ? 'Waiting for driver location…'
+                                    : 'Updated ${formatCountdown(age!).replaceAll('now', '0s')} ago'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontWeight: FontWeight.w600).tabularFigures,
                         ),
                       ),
+                      if (tracking.error != null)
+                        GestureDetector(
+                          onTap: () => ref.read(trackingProvider.notifier).retry(),
+                          child: Text(
+                            'Retry',
+                            style: TextStyle(color: context.tint, fontWeight: FontWeight.w600),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -276,10 +260,12 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(boarded ? 'ETA to ${ride.destination.label}' : 'Driver ETA to pickup',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: context.secondaryLabel, fontSize: 12.5)),
+                          Text(
+                            boarded ? 'ETA to ${ride.destination.label}' : 'Driver ETA to pickup',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: context.secondaryLabel, fontSize: 12.5),
+                          ),
                           Text(
                             eta == null ? '—' : '${eta.inMinutes.clamp(1, 999)} min',
                             style: context.text.headlineMedium.tabularFigures,
@@ -307,8 +293,10 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text('${ride.vehicle.title} · ${ride.driverName}',
-                    style: TextStyle(color: context.secondaryLabel)),
+                Text(
+                  '${ride.vehicle.title} · ${ride.driverName}',
+                  style: TextStyle(color: context.secondaryLabel),
+                ),
                 const SizedBox(height: 14),
                 SlideToConfirm(
                   label: 'Slide for SOS',
@@ -319,7 +307,8 @@ class _LiveBodyState extends ConsumerState<_LiveBody> {
                   children: [
                     TextButton.icon(
                       onPressed: () => context.push(
-                          '/report?rideId=${ride.id}${_isDriver ? '' : '&about=${ride.driverId}'}'),
+                        '/report?rideId=${ride.id}${_isDriver ? '' : '&about=${ride.driverId}'}',
+                      ),
                       icon: const Icon(Icons.flag_outlined, size: 18),
                       label: const Text('Report'),
                     ),

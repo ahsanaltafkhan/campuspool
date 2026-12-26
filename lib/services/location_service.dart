@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/painting.dart' show Color;
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -57,6 +58,7 @@ class LocationService {
     required String rideId,
     required String driverId,
     void Function(Object error)? onError,
+    void Function()? onSent,
     bool lowData = false,
   }) {
     // Low Data Mode: update about every 20 s / 100 m instead of 8 s / 35 m.
@@ -70,6 +72,17 @@ class LocationService {
         accuracy: LocationAccuracy.high,
         distanceFilter: lowData ? 40 : 15,
         intervalDuration: Duration(seconds: lowData ? 10 : 4),
+        // Keeps running with the screen off or another app (maps, music) in
+        // front. The notification stays until the ride is completed.
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'Your ride is live',
+          notificationText: 'Riders can see your position until you complete the ride.',
+          notificationChannelName: 'Live ride',
+          notificationIcon: AndroidResource(name: 'ic_stat_campuspool', defType: 'drawable'),
+          color: Color(0xFF007AFF),
+          enableWakeLock: true,
+          setOngoing: true,
+        ),
       ),
     ).listen(
       (pos) {
@@ -90,7 +103,7 @@ class LocationService {
           'heading': pos.heading.isFinite ? pos.heading.roundToDouble() : null,
           'speed': pos.speed.isFinite ? double.parse(pos.speed.toStringAsFixed(1)) : null,
           'updatedAt': ServerValue.timestamp,
-        }).catchError((Object e) => onError?.call(e));
+        }).then((_) => onSent?.call(), onError: (Object e) => onError?.call(e));
       },
       onError: (Object e) => onError?.call(e),
     );

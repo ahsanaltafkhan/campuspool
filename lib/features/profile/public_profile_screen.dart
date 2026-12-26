@@ -143,9 +143,51 @@ class _Body extends ConsumerWidget {
                 subtitle: 'Confidential — only CampusPool reviewers see it',
                 onTap: () => context.push('/report?about=${user.uid}'),
               ),
+              _BlockRow(user: user, myUid: me),
             ],
           ),
       ],
+    );
+  }
+}
+
+class _BlockRow extends ConsumerWidget {
+  const _BlockRow({required this.user, required this.myUid});
+  final AppUser user;
+  final String myUid;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final blocked = ref.watch(blocksProvider).value?.containsKey(user.uid) ?? false;
+    final name = user.firstName;
+    return AppleRow(
+      icon: CupertinoIcons.hand_raised_fill,
+      iconColor: AppColors.gray,
+      title: blocked ? 'Unblock $name' : 'Block $name',
+      destructive: !blocked,
+      chevron: false,
+      onTap: () async {
+        final repo = ref.read(userRepoProvider);
+        try {
+          if (blocked) {
+            await repo.unblock(myUid, user.uid);
+            return;
+          }
+          final yes = await showActionSheet<bool>(
+            context,
+            title: 'Block $name?',
+            message: 'You won\'t see each other\'s rides in search or be able to book or message each '
+                'other. $name isn\'t told. A booking you already share is not cancelled.',
+            actions: {true: 'Block'},
+            destructive: true,
+          );
+          if (yes != true) return;
+          await repo.block(myUid, user.uid, user.displayName);
+          if (context.mounted) showSnack(context, '$name is blocked');
+        } catch (e) {
+          if (context.mounted) showSnack(context, friendlyError(e), error: true);
+        }
+      },
     );
   }
 }

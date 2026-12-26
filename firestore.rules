@@ -43,7 +43,15 @@ service cloud.firestore {
       return canBook()
         && approved(me(), 'license')
         && approved(me(), 'vehicle')
-        && ('vehicle' in me());
+        && ('vehicle' in me())
+        // Licences approved before expiry dates were recorded have no field.
+        && (me().get('licenseExpiresAt', null) == null
+            || me().licenseExpiresAt > request.time);
+    }
+    // True if either person has blocked the other.
+    function blocked(a, b) {
+      return exists(/databases/$(database)/documents/users/$(a)/blocks/$(b))
+        || exists(/databases/$(database)/documents/users/$(b)/blocks/$(a));
     }
     function layers() { return ['institute', 'studentId', 'selfie', 'license', 'vehicle']; }
     function emailMatches(instituteId) {
@@ -110,13 +118,28 @@ service cloud.firestore {
       allow update: if signedIn() && userId == uid() && verifiedEmail()
         && resource.data.suspended == false
         && changed().hasOnly(['displayName', 'wantsToDrive', 'department',
-                              'campus', 'vehicle', 'verification'])
+                              'campus', 'vehicle', 'verification',
+                              'licenseExpiresAt'])
         && request.resource.data.verification.keys().hasOnly(layers())
         && layerOk('institute') && layerOk('studentId') && layerOk('selfie')
         && layerOk('license') && layerOk('vehicle')
         // Changing the vehicle always sends it back for review.
         && (!('vehicle' in changed())
-            || request.resource.data.verification.vehicle == 'pending');
+            || request.resource.data.verification.vehicle == 'pending')
+        // Same for the licence expiry date.
+        && (!('licenseExpiresAt' in changed())
+            || (request.resource.data.licenseExpiresAt is timestamp
+                && request.resource.data.verification.license == 'pending'));
+
+      // People this user has blocked. Private: the other person can't tell.
+      match /blocks/{blockedId} {
+        allow read, delete: if signedIn() && userId == uid();
+        allow create, update: if active() && userId == uid()
+          && blockedId != uid()
+          && request.resource.data.keys().hasOnly(['name', 'createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 60;
+      }
 
       // Owner + admins only: registration number, licence last 4, trusted
       // contacts, FCM installation ids.
@@ -131,6 +154,7 @@ service cloud.firestore {
           && changed().hasOnly(['read']);
         allow create: if active()
           && request.resource.data.fromUid == uid()
+          && !exists(/databases/$(database)/documents/users/$(userId)/blocks/$(uid()))
           && request.resource.data.keys().hasOnly(
                ['fromUid', 'title', 'body', 'rideId', 'kind', 'read', 'createdAt'])
           && request.resource.data.get('kind', 'ride') is string
@@ -182,6 +206,48 @@ service cloud.firestore {
           );
       }
 
+      // Seat map (v1.2+): seat id -> open | male | female | luggage (set by the
+      // driver) or b_male | b_female | b_other (held by a booking). It is
+      // public, so it carries a gender but never a name or uid.
+      function isOpen(m, k) { return m.get(k, '-') == 'open' ? 1 : 0; }
+      function newSeatMapValid(d) {
+        let m = d.get('seatMap', null);
+        return m == null || (
+          m is map
+          && (d.vehicle.get('type', 'car') == 'bike'
+              ? m.keys().hasOnly(['p'])
+              : m.keys().hasOnly(['f', 'rl', 'rm', 'rr']))
+          && m.values().hasOnly(['open', 'male', 'female', 'luggage'])
+          && isOpen(m, 'f') + isOpen(m, 'rl') + isOpen(m, 'rm')
+             + isOpen(m, 'rr') + isOpen(m, 'p') == d.seatsTotal
+        );
+      }
+      // Seat k may change only if the booking (g = seat -> gender) holds it.
+      function seatStep(k, before, after, g, hold) {
+        return !(k in g)
+          ? after.get(k, '-') == before.get(k, '-')
+          : (hold
+              ? (before.get(k, '-') == 'open' && after.get(k, '-') == 'b_' + g[k])
+              : (before.get(k, '-') == 'b_' + g[k] && after.get(k, '-') == 'open'));
+      }
+      function seatMapMoves() {
+        let before = resource.data.get('seatMap', null);
+        let after = request.resource.data.get('seatMap', null);
+        let bk = getAfter(bookingPath(request.resource.data.seatTxRider)).data;
+        let g = bk.get('seatGenders', {});
+        let hold = bk.status == 'requested';
+        return before == null ? after == null : (
+          after is map
+          && after.keys().hasOnly(before.keys())
+          && before.keys().hasAll(g.keys())
+          && seatStep('f', before, after, g, hold)
+          && seatStep('rl', before, after, g, hold)
+          && seatStep('rm', before, after, g, hold)
+          && seatStep('rr', before, after, g, hold)
+          && seatStep('p', before, after, g, hold)
+        );
+      }
+
       allow read: if active();
 
       allow create: if canDrive()
@@ -199,6 +265,10 @@ service cloud.firestore {
         && request.resource.data.farePerSeat <= 5000
         && request.resource.data.departureAt is timestamp
         && request.resource.data.departureAt > request.time
+        && (me().get('licenseExpiresAt', null) == null
+            || request.resource.data.departureAt < me().licenseExpiresAt)
+        && newSeatMapValid(request.resource.data)
+        && request.resource.data.get('seriesId', '') is string
         && request.resource.data.womenOnly is bool
         && (request.resource.data.womenOnly == false || me().gender == 'female')
         && request.resource.data.myInstituteOnly is bool
@@ -212,8 +282,10 @@ service cloud.firestore {
       // Driver: lifecycle + seat releases (reject / no-show).
       allow update: if active() && resource.data.driverId == uid()
         && changed().hasOnly(['status', 'seatsAvailable', 'seatTxRider',
-                              'startedAt', 'completedAt'])
-        && (!('seatsAvailable' in changed()) || seatChangeValid())
+                              'seatMap', 'startedAt', 'completedAt'])
+        && ('seatsAvailable' in changed()
+            ? (seatChangeValid() && seatMapMoves())
+            : !('seatMap' in changed()))
         && (!('status' in changed())
             || (resource.data.status == 'open'
                 && request.resource.data.status in ['active', 'cancelled'])
@@ -222,10 +294,11 @@ service cloud.firestore {
 
       // Rider: seat hold on request, seat release on cancel.
       allow update: if active() && resource.data.driverId != uid()
-        && changed().hasOnly(['seatsAvailable', 'seatTxRider'])
+        && changed().hasOnly(['seatsAvailable', 'seatTxRider', 'seatMap'])
         && request.resource.data.seatTxRider == uid()
         && resource.data.status in ['open', 'active']
-        && seatChangeValid();
+        && seatChangeValid()
+        && seatMapMoves();
 
       // ------------------------------------------------------ bookings
       // id = rider uid → one booking per rider per ride.
@@ -250,6 +323,18 @@ service cloud.firestore {
                 && p.lat is number && p.lng is number);
         }
 
+        // On rides with a seat map the booking names its seats and the gender
+        // of the person in each; one of them must be the rider.
+        function validSeatChoice(d, r) {
+          let g = d.get('seatGenders', null);
+          return r.get('seatMap', null) == null
+            ? g == null
+            : (g is map
+               && g.size() == d.seats
+               && g.values().hasOnly(r.womenOnly ? ['female'] : ['male', 'female', 'other'])
+               && me().gender in g.values());
+        }
+
         function validRequest(d) {
           let r = ride();
           return canBook()
@@ -257,7 +342,10 @@ service cloud.firestore {
                                  'riderInstituteId', 'riderBadges', 'seats',
                                  'status', 'pinAttempts', 'createdAt',
                                  'offerFare', 'counterFare', 'pickup', 'farePerSeat',
-                                 'rideFrom', 'rideTo', 'departureAt'])
+                                 'rideFrom', 'rideTo', 'departureAt',
+                                 'seatGenders'])
+            && validSeatChoice(d, r)
+            && !blocked(uid(), r.driverId)
             && fareInBand(d.get('offerFare', null), r)
             && d.get('counterFare', null) == null
             && validPickup(d.get('pickup', null))
@@ -349,6 +437,7 @@ service cloud.firestore {
           }
           allow read: if participant();
           allow create: if participant() && active()
+            && !blocked(riderId, ride().driverId)
             && request.resource.data.keys().hasOnly(['fromUid', 'text', 'createdAt'])
             && request.resource.data.fromUid == uid()
             && request.resource.data.text is string

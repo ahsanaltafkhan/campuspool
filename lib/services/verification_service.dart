@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import '../core/utils/formatters.dart';
+import '../core/utils/repeat.dart';
 import '../models/app_user.dart';
 import '../models/verification.dart';
 import 'storage_service.dart';
@@ -131,36 +132,47 @@ class VerificationService {
     );
   }
 
-  /// Layer 3 (drivers): licence + vehicle registration, plate, make/model/
-  /// colour, seats and photos. Submitted as two independently-reviewed layers.
-  Future<void> submitDriver({
+  /// Layer 3 (drivers), part 1. [expiry] is DD/MM/YYYY; the security rules
+  /// stop a driver from posting rides once it has passed.
+  Future<void> submitLicense({
     required AppUser user,
-    required PickedImage licenseFront,
-    required String licenseNumber,
-    required String licenseExpiry,
-    required PickedImage registrationCard,
-    required List<PickedImage> vehiclePhotos,
-    required VehicleInfo vehicle,
+    required PickedImage front,
+    required String number,
+    required String expiry,
   }) async {
-    final licPaths = await _upload(user.uid, VerificationLayer.license, [licenseFront]);
-    final vehPaths = await _upload(
-        user.uid, VerificationLayer.vehicle, [registrationCard, ...vehiclePhotos]);
-    final last4 = licenseNumber.trim().length >= 4
-        ? licenseNumber.trim().substring(licenseNumber.trim().length - 4)
-        : licenseNumber.trim();
+    final until = parseExpiry(expiry);
+    if (until == null) throw ArgumentError('Invalid expiry date');
+    final paths = await _upload(user.uid, VerificationLayer.license, [front]);
+    final n = number.trim();
     await _commit(
       uid: user.uid,
       layer: VerificationLayer.license,
-      docPaths: licPaths,
-      meta: {'licenseMasked': maskId(licenseNumber.trim()), 'expiry': licenseExpiry},
+      docPaths: paths,
+      meta: {'licenseMasked': maskId(n), 'expiry': expiry},
+      userFields: {'licenseExpiresAt': Timestamp.fromDate(until)},
       // Only the last 4 digits are kept — Pakistani licence numbers are
       // often the holder's CNIC, which we never store.
-      privateFields: {'licenseLast4': last4, 'licenseExpiry': licenseExpiry},
+      privateFields: {
+        'licenseLast4': n.length >= 4 ? n.substring(n.length - 4) : n,
+        'licenseExpiry': expiry,
+      },
     );
+  }
+
+  /// Layer 3 (drivers), part 2: registration, plate, make/model/colour,
+  /// fixed seat layout and photos.
+  Future<void> submitVehicle({
+    required AppUser user,
+    required PickedImage registrationCard,
+    required List<PickedImage> photos,
+    required VehicleInfo vehicle,
+  }) async {
+    final paths =
+        await _upload(user.uid, VerificationLayer.vehicle, [registrationCard, ...photos]);
     await _commit(
       uid: user.uid,
       layer: VerificationLayer.vehicle,
-      docPaths: vehPaths,
+      docPaths: paths,
       meta: vehicle.toMap(),
       userFields: {'vehicle': vehicle.toMap(), 'wantsToDrive': true},
     );

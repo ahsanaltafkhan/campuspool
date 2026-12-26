@@ -63,10 +63,10 @@ class _TodayCardState extends ConsumerState<TodayCard> {
     final when = ride.status == RideStatus.active
         ? 'Ride in progress'
         : diff.isNegative
-            ? 'Departing now'
-            : diff.inMinutes < 60
-                ? '${item.asDriver ? 'Departure' : 'Pickup'} in ${diff.inMinutes} min'
-                : '${item.asDriver ? 'Departure' : 'Pickup'} at ${formatTime(ride.departureAt)}';
+        ? 'Departing now'
+        : diff.inMinutes < 60
+        ? '${item.asDriver ? 'Departure' : 'Pickup'} in ${diff.inMinutes} min'
+        : '${item.asDriver ? 'Departure' : 'Pickup'} at ${formatTime(ride.departureAt)}';
 
     final parts = <String>[];
     String? pin;
@@ -99,13 +99,15 @@ class _TodayCardState extends ConsumerState<TodayCard> {
       child: InkWell(
         onTap: () {
           HapticFeedback.selectionClick();
-          final active = ride.status == RideStatus.active ||
-              item.booking?.status == BookingStatus.boarded;
-          context.push(item.asDriver
-              ? '/ride/${ride.id}/manage'
-              : active
-                  ? '/ride/${ride.id}/live'
-                  : '/ride/${ride.id}');
+          final active =
+              ride.status == RideStatus.active || item.booking?.status == BookingStatus.boarded;
+          context.push(
+            item.asDriver
+                ? '/ride/${ride.id}/manage'
+                : active
+                ? '/ride/${ride.id}/live'
+                : '/ride/${ride.id}',
+          );
         },
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
@@ -125,20 +127,29 @@ class _TodayCardState extends ConsumerState<TodayCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('TODAY',
-                        style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.8),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6)),
-                    Text(when,
-                        style: const TextStyle(
-                                color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700)
-                            .tabularFigures),
-                    Text(parts.join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13)),
+                    Text(
+                      'TODAY',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.8),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                      ),
+                    ),
+                    Text(
+                      when,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ).tabularFigures,
+                    ),
+                    Text(
+                      parts.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13),
+                    ),
                   ],
                 ),
               ),
@@ -151,11 +162,18 @@ class _TodayCardState extends ConsumerState<TodayCard> {
                   ),
                   child: Column(
                     children: [
-                      Text('PIN',
-                          style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w700)),
-                      Text(pin,
-                          style: TextStyle(color: color, fontSize: 18, fontWeight: FontWeight.w800)
-                              .tabularFigures),
+                      Text(
+                        'PIN',
+                        style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        pin,
+                        style: TextStyle(
+                          color: color,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ).tabularFigures,
+                      ),
                     ],
                   ),
                 )

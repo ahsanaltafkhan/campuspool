@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/motion.dart';
 import '../../core/widgets/states.dart';
 import '../../core/widgets/verification_badges.dart';
 import '../../models/app_user.dart';
@@ -24,7 +25,12 @@ class VerificationHubScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Verification')),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 32),
+        padding: EdgeInsets.fromLTRB(
+          pagePadding(context, min: 0),
+          0,
+          pagePadding(context, min: 0),
+          32,
+        ),
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -98,16 +104,28 @@ class VerificationHubScreen extends ConsumerWidget {
                 me: me,
                 layer: VerificationLayer.license,
                 title: 'Driving licence',
-                subtitle: 'Licence photo, last digits only stored',
-                onTap: () => context.push('/verification/driver'),
+                subtitle: _licenseNote(me) ?? 'Licence photo, last digits only stored',
+                warn: _licenseNote(me) != null,
+                allowApproved: _licenseNote(me) != null,
+                // Until the licence and vehicle are both in, ask for them together.
+                onTap: () => context.push(
+                  me.vehicle == null ? '/verification/driver' : '/verification/driver?part=license',
+                ),
               ),
               const Divider(height: 1, indent: 56),
               _LayerTile(
                 me: me,
                 layer: VerificationLayer.vehicle,
                 title: 'Vehicle',
-                subtitle: 'Registration, plate, make/model/colour, photos',
-                onTap: () => context.push('/verification/driver'),
+                subtitle: me.approved(VerificationLayer.vehicle) && me.vehicle != null
+                    ? '${me.vehicle!.title} · tap to change'
+                    : 'Car or bike: registration, plate, photos',
+                allowApproved: true,
+                onTap: () => context.push(
+                  me.status(VerificationLayer.license) == VerificationStatus.none
+                      ? '/verification/driver'
+                      : '/verification/driver?part=vehicle',
+                ),
               ),
             ],
           ),
@@ -117,8 +135,10 @@ class VerificationHubScreen extends ConsumerWidget {
               ListTile(
                 leading: Icon(Icons.pin_rounded),
                 title: Text('Boarding PIN'),
-                subtitle: Text('Each booking gets a unique 4-digit PIN the driver must '
-                    'enter when you board.'),
+                subtitle: Text(
+                  'Each booking gets a unique 4-digit PIN the driver must '
+                  'enter when you board.',
+                ),
               ),
             ],
           ),
@@ -136,6 +156,14 @@ class VerificationHubScreen extends ConsumerWidget {
   }
 }
 
+/// Reminder shown from 30 days before the licence runs out.
+String? _licenseNote(AppUser me) {
+  if (!me.approved(VerificationLayer.license)) return null;
+  if (me.licenseExpired) return 'Expired — submit your renewed licence';
+  final d = me.licenseDaysLeft;
+  return d == null || d > 30 ? null : 'Expires in $d day${d == 1 ? '' : 's'} — tap to renew';
+}
+
 class _LayerTile extends StatelessWidget {
   const _LayerTile({
     required this.me,
@@ -143,6 +171,8 @@ class _LayerTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
+    this.warn = false,
+    this.allowApproved = false,
   });
 
   final AppUser me;
@@ -150,17 +180,31 @@ class _LayerTile extends StatelessWidget {
   final String title;
   final String subtitle;
   final VoidCallback? onTap;
+  final bool warn;
+
+  /// Can be opened again after approval (renewal, new vehicle).
+  final bool allowApproved;
 
   @override
   Widget build(BuildContext context) {
     final s = me.status(layer);
     final note = me.notes[layer.key];
-    final (color, icon, label) = switch (s) {
-      VerificationStatus.approved => (AppColors.green, Icons.verified_rounded, 'Verified'),
-      VerificationStatus.pending => (AppColors.orange, Icons.schedule_rounded, 'In review'),
-      VerificationStatus.rejected => (AppColors.red, Icons.error_rounded, 'Rejected — resubmit'),
-      VerificationStatus.none => (Colors.grey, Icons.radio_button_unchecked_rounded, 'Not started'),
-    };
+    final (color, icon, label) = warn
+        ? (AppColors.orange, Icons.event_busy_rounded, 'Renew')
+        : switch (s) {
+            VerificationStatus.approved => (AppColors.green, Icons.verified_rounded, 'Verified'),
+            VerificationStatus.pending => (AppColors.orange, Icons.schedule_rounded, 'In review'),
+            VerificationStatus.rejected => (
+              AppColors.red,
+              Icons.error_rounded,
+              'Rejected — resubmit',
+            ),
+            VerificationStatus.none => (
+              Colors.grey,
+              Icons.radio_button_unchecked_rounded,
+              'Not started',
+            ),
+          };
     return ListTile(
       leading: Icon(icon, color: color),
       title: Text(title),
@@ -170,12 +214,18 @@ class _LayerTile extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600)),
-          if (onTap != null && s != VerificationStatus.approved)
+          Text(
+            label,
+            style: TextStyle(color: color, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+          if (onTap != null && (s != VerificationStatus.approved || allowApproved))
             const Icon(Icons.chevron_right_rounded),
         ],
       ),
-      onTap: (onTap != null && s != VerificationStatus.approved && s != VerificationStatus.pending)
+      onTap:
+          (onTap != null &&
+              (s != VerificationStatus.approved || allowApproved) &&
+              s != VerificationStatus.pending)
           ? onTap
           : null,
     );

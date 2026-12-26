@@ -133,7 +133,10 @@ async function requestCard(id, r) {
   const u = await getUser(r.uid);
   const el = document.createElement('article');
   el.className = 'card';
-  const meta = Object.entries(r.meta || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+  const [dd, mm, yy] = String(r.meta?.expiry || '').split('/').map(Number);
+  const expired = yy && new Date(yy, mm - 1, dd + 1) <= new Date();
+  const meta = Object.entries(r.meta || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}${
+    k === 'expiry' && expired ? ' <span class="badge rejected">Expired</span>' : ''}</dd>`).join('');
   const priv = r.layer === 'studentId' && u.private.registrationNumber
     ? `<dt>Reg. no. (private)</dt><dd>${esc(u.private.registrationNumber)}</dd>` : '';
   el.innerHTML = `

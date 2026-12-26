@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../profile/legal_screen.dart';
+import '../../core/widgets/app_mark.dart';
 import '../../core/motion/springs.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/providers.dart';
@@ -137,7 +139,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
                     child: ScaleTransition(
                       scale: Tween(begin: 0.6, end: 1.0).animate(
                           CurvedAnimation(parent: _enter, curve: const Interval(0, 0.6, curve: Curves.elasticOut))),
-                      child: const _AppMark(),
+                      child: const AppMark(),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -234,30 +236,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> with TickerProviderStateM
       ),
     );
   }
-}
-
-class _AppMark extends StatelessWidget {
-  const _AppMark();
-
-  @override
-  Widget build(BuildContext context) => Hero(
-        tag: 'app-mark',
-        child: Container(
-          width: 72,
-          height: 72,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            gradient: const LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [Color(0xFF34AADC), AppColors.blue, AppColors.indigo],
-            ),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.35), width: 1),
-            boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 24, offset: Offset(0, 10))],
-          ),
-          child: const Icon(Icons.directions_car_filled_rounded, color: Colors.white, size: 38),
-        ),
-      );
 }
 
 class _IntroPage extends StatelessWidget {
@@ -652,10 +630,16 @@ class _AuthSheetState extends ConsumerState<_AuthSheet> {
               else
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    'We\'ll email you a verification link. Your email is never shown to other students.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: context.secondaryLabel, fontSize: 12.5),
+                  child: Column(
+                    children: [
+                      Text(
+                        'We\'ll email you a verification link. Your email is never shown to other students.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: context.secondaryLabel, fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 8),
+                      const LegalConsentLine(),
+                    ],
                   ),
                 ),
             ],

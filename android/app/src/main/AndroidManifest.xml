@@ -3,7 +3,12 @@
     <!-- Network: Firebase, Supabase Storage, OpenStreetMap tiles -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Live ride tracking + SOS coordinates (foreground only) -->
+    <!-- Live ride tracking + SOS coordinates. A driver's active ride keeps
+         sharing from a foreground service with a visible notification;
+         ACCESS_BACKGROUND_LOCATION is not needed for that. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Live selfie + document capture -->
@@ -49,6 +54,13 @@
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="campuspool_rides" />
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_campuspool" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/brand" />
 
         <meta-data
             android:name="flutterEmbedding"

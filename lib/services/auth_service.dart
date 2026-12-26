@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/config/app_config.dart';
 import '../firebase_options.dart';
 
 class AuthService {
@@ -93,7 +94,51 @@ class AuthService {
     if (!ok) await _auth.sendPasswordResetEmail(email: e);
   }
 
+  /// Permanently deletes the account and its data on the server (the client
+  /// alone may not erase ID photos). Throws [AccountDeletionException] with a
+  /// message for the user if it can't.
+  Future<void> deleteAccount(String password) async {
+    final u = _auth.currentUser!;
+    await u.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: u.email!, password: password));
+    final token = await u.getIdToken(true);
+    final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('${AppConfig.supabaseUrl}/functions/v1/push'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'apikey': AppConfig.supabaseAnonKey,
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'action': 'deleteAccount'}),
+          )
+          .timeout(const Duration(seconds: 90));
+    } catch (_) {
+      throw const AccountDeletionException(
+          'Couldn\'t reach the server. Check your connection and try again.');
+    }
+    if (res.statusCode != 200) {
+      debugPrint('deleteAccount ${res.statusCode}: ${res.body}');
+      String? message;
+      try {
+        message = (jsonDecode(res.body) as Map)['userMessage'] as String?;
+      } catch (_) {/* not JSON */}
+      throw AccountDeletionException(
+          message ?? 'Your account couldn\'t be deleted right now. Please try again later.');
+    }
+    await _auth.signOut();
+  }
+
   Future<void> signOut() => _auth.signOut();
+}
+
+class AccountDeletionException implements Exception {
+  const AccountDeletionException(this.message);
+  final String message;
+  @override
+  String toString() => message;
 }
 
 String authErrorMessage(Object e) {

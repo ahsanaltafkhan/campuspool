@@ -16,6 +16,10 @@ import '../../models/ride.dart';
 import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
 import '../../services/route_service.dart';
+import '../../providers/tracking_provider.dart';
+import '../seats/vehicle_models.dart';
+import '../seats/vehicle_seat_view.dart';
+import '../../core/widgets/motion.dart';
 
 /// Driver console: accept/decline requests (swipe), verify boarding PINs,
 /// start / complete / cancel the ride.
@@ -191,7 +195,7 @@ class _ManageBody extends ConsumerWidget {
         boarded.fold<int>(0, (s, b) => s + b.seats * b.agreedFare(ride.farePerSeat));
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      padding: EdgeInsets.fromLTRB(pagePadding(context), 4, pagePadding(context), 32),
       children: [
         Card(
           child: Padding(
@@ -219,6 +223,14 @@ class _ManageBody extends ConsumerWidget {
             ),
           ),
         ),
+        if (ride.seatMap != null) ...[
+          const SizedBox(height: 14),
+          VehicleSeatView(
+            type: ride.vehicle.type,
+            seats: ride.seatMap!,
+            bodyColor: vehicleColor(ride.vehicle.color),
+          ),
+        ],
         const SizedBox(height: 18),
         _Header('Requests', requested.length,
             hint: requested.isEmpty ? null : 'Best offers first · swipe → accept, ← decline'),
@@ -328,6 +340,16 @@ class _ManageBody extends ConsumerWidget {
               if (context.mounted) context.push('/ride/${ride.id}/live');
             },
           ),
+        if (ride.status == RideStatus.open)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'Riders see your position until you complete the ride, also while you use '
+              'another app or the screen is off.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: context.secondaryLabel, fontSize: 13),
+            ),
+          ),
         if (ride.status == RideStatus.active) ...[
           FilledButton.icon(
             icon: const Icon(Icons.navigation_rounded),
@@ -341,6 +363,7 @@ class _ManageBody extends ConsumerWidget {
             onPressed: () async {
               await _guard(context, () async {
                 await repo.completeRide(ride, bookings);
+                ref.read(trackingProvider.notifier).stop();
                 await ref.read(locationServiceProvider).clearLive(ride.driverId, ride.id);
               }, 'Ride completed. Thanks for driving!');
               if (context.mounted) context.push('/ride/${ride.id}/rate');
@@ -370,6 +393,30 @@ class _ManageBody extends ConsumerWidget {
             },
             child: const Text('Cancel ride'),
           ),
+          if (ride.seriesId != null)
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: AppColors.red),
+              onPressed: () async {
+                final yes = await showDialog<bool>(
+                  context: context,
+                  builder: (c) => AlertDialog.adaptive(
+                    title: const Text('Cancel all dates?'),
+                    content: const Text(
+                        'Every upcoming ride in this repeat is cancelled and its riders are notified.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
+                      TextButton(
+                          onPressed: () => Navigator.pop(c, true), child: const Text('Cancel all')),
+                    ],
+                  ),
+                );
+                if (yes == true && context.mounted) {
+                  await _guard(context, () => repo.cancelSeries(ride), 'All dates cancelled');
+                  if (context.mounted) context.pop();
+                }
+              },
+              child: const Text('Cancel all repeating dates'),
+            ),
         ],
       ],
     );
@@ -438,7 +485,7 @@ class _RiderTile extends ConsumerWidget {
                         Text(
                           [
                             inst?.shortName,
-                            '${booking.seats} seat${booking.seats == 1 ? '' : 's'}',
+                            booking.seatLabels ?? '${booking.seats} seat${booking.seats == 1 ? '' : 's'}',
                             if (rating != null && rating.count > 0)
                               '★ ${rating.average.toStringAsFixed(1)} (${rating.count})'
                             else

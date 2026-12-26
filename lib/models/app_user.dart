@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'seat.dart';
 import 'verification.dart';
 
 class VehicleInfo {
@@ -9,6 +10,7 @@ class VehicleInfo {
     required this.color,
     required this.plate,
     required this.seats,
+    this.type = VehicleType.car,
   });
 
   final String make;
@@ -19,6 +21,12 @@ class VehicleInfo {
   /// car — this is a vehicle identifier, not a personal ID.
   final String plate;
   final int seats;
+  final VehicleType type;
+
+  bool get isBike => type == VehicleType.bike;
+
+  /// Passenger seats in this vehicle's fixed layout.
+  List<String> get seatLayout => SeatIds.layout(type, seats);
 
   String get title => '$color $make $model';
 
@@ -28,6 +36,7 @@ class VehicleInfo {
         color: m['color'] as String? ?? '',
         plate: m['plate'] as String? ?? '',
         seats: (m['seats'] as num?)?.toInt() ?? 3,
+        type: VehicleType.parse(m['type']),
       );
 
   Map<String, dynamic> toMap() => {
@@ -36,6 +45,9 @@ class VehicleInfo {
         'color': color,
         'plate': plate,
         'seats': seats,
+        // Only bikes carry a type: rides must copy the stored vehicle exactly,
+        // and cars registered before v1.2 have no `type` field.
+        if (isBike) 'type': 'bike',
       };
 }
 
@@ -58,6 +70,7 @@ class AppUser {
     this.suspendedReason,
     this.notes = const {},
     this.createdAt,
+    this.licenseExpiresAt,
   });
 
   final String uid;
@@ -67,7 +80,8 @@ class AppUser {
   final String? department;
   final String? campus;
 
-  /// 'female' | 'male' | 'other' — used only for women-only rides.
+  /// 'female' | 'male' | 'other' — used for women-only rides and shown (without
+  /// a name) on the seat the person books.
   final String? gender;
   final VehicleInfo? vehicle;
   final bool wantsToDrive;
@@ -78,6 +92,15 @@ class AppUser {
   /// Reviewer notes per layer (e.g. why something was rejected).
   final Map<String, String> notes;
   final DateTime? createdAt;
+
+  /// Null for licences approved before expiry dates were recorded.
+  final DateTime? licenseExpiresAt;
+
+  bool get licenseExpired =>
+      licenseExpiresAt != null && !licenseExpiresAt!.isAfter(DateTime.now());
+
+  /// Whole days left (0 = expires today); null if unknown.
+  int? get licenseDaysLeft => licenseExpiresAt?.difference(DateTime.now()).inDays;
 
   VerificationStatus status(VerificationLayer l) =>
       verification[l] ?? VerificationStatus.none;
@@ -90,7 +113,10 @@ class AppUser {
 
   /// Drivers: everything riders need, plus License + Vehicle.
   bool get canDrive =>
-      canBook && VerificationLayer.driverLayers.every(approved) && vehicle != null;
+      canBook &&
+      VerificationLayer.driverLayers.every(approved) &&
+      vehicle != null &&
+      !licenseExpired;
 
   bool get isFemale => gender == 'female';
 
@@ -119,6 +145,7 @@ class AppUser {
       },
       notes: Map<String, String>.from(m['verificationNotes'] as Map? ?? const {}),
       createdAt: (m['createdAt'] as Timestamp?)?.toDate(),
+      licenseExpiresAt: (m['licenseExpiresAt'] as Timestamp?)?.toDate(),
     );
   }
 

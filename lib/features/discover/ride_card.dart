@@ -9,8 +9,10 @@ import '../../core/utils/formatters.dart';
 import '../../core/widgets/apple.dart';
 import '../../core/widgets/verification_badges.dart';
 import '../../models/ride.dart';
+import '../../models/seat.dart';
 import '../../providers/providers.dart';
 import '../rides/book_sheet.dart';
+import '../seats/seat_dots.dart';
 
 /// Ride card used in discovery lists. Plain (non-glass) surface on purpose:
 /// lists may hold many cards. The [Hero] flies into the ride details.
@@ -177,7 +179,7 @@ class RideSummary extends StatelessWidget {
               ),
             ),
             if (mins != null) ...[
-              Icon(CupertinoIcons.car_detailed, size: 15, color: context.secondaryLabel),
+              Icon(vehicleIcon(ride.vehicle.type), size: 15, color: context.secondaryLabel),
               const SizedBox(width: 3),
               Text('$mins min · ', style: secondary.tabularFigures),
             ],
@@ -186,6 +188,18 @@ class RideSummary extends StatelessWidget {
             Text('${ride.seatsAvailable} left', style: secondary.tabularFigures),
           ],
         ),
+        if (ride.seatMap != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(seatSummary(ride.seatMap!),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: secondary.tabularFigures),
+              ),
+              SeatDots(ride.seatMap!),
+            ],
+          ),
+        ],
         const SizedBox(height: 8),
         VerificationBadges.approvedKeys(ride.driverBadges),
       ],

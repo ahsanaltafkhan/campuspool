@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../core/theme/app_theme.dart';
+import '../core/widgets/app_mark.dart';
+import '../features/profile/blocked_people_screen.dart';
+import '../features/profile/delete_account_screen.dart';
+import '../features/profile/legal_screen.dart';
 import '../features/alerts/alerts_screen.dart';
 import '../features/auth/email_verify_screen.dart';
 import '../features/chat/chat_screen.dart';
@@ -51,6 +54,8 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final auth = ref.read(authUserProvider);
       final loc = state.matchedLocation;
+      // Readable before signing up.
+      if (loc.startsWith('/legal/')) return null;
       if (auth.isLoading && !auth.hasValue) return '/splash';
       final user = auth.value;
       if (user == null) return _publicPaths.contains(loc) ? null : '/welcome';
@@ -76,9 +81,18 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/verification', builder: (_, _) => const VerificationHubScreen()),
       GoRoute(path: '/verification/student', builder: (_, _) => const StudentIdScreen()),
       GoRoute(path: '/verification/selfie', builder: (_, _) => const SelfieScreen()),
-      GoRoute(path: '/verification/driver', builder: (_, _) => const DriverVerificationScreen()),
+      GoRoute(path: '/verification/driver', builder: (_, s) => DriverVerificationScreen(part: s.uri.queryParameters['part'])),
       GoRoute(path: '/offer', builder: (_, _) => const OfferRideScreen()),
       GoRoute(path: '/contacts', builder: (_, _) => const TrustedContactsScreen()),
+      GoRoute(path: '/blocked', builder: (_, _) => const BlockedPeopleScreen()),
+      GoRoute(path: '/delete-account', builder: (_, _) => const DeleteAccountScreen()),
+      GoRoute(
+        path: '/legal/:doc',
+        pageBuilder: (_, s) => CupertinoPage(
+          fullscreenDialog: true,
+          child: LegalScreen(doc: s.pathParameters['doc'] == 'terms' ? 'terms' : 'privacy'),
+        ),
+      ),
       GoRoute(path: '/places', builder: (_, _) => const SavedPlacesScreen()),
       GoRoute(path: '/alerts', builder: (_, _) => const AlertsScreen()),
       GoRoute(
@@ -136,22 +150,7 @@ class _Splash extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Hero(
-                tag: 'app-mark',
-                child: Container(
-                  width: 84,
-                  height: 84,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(20),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF34AADC), AppColors.blue, AppColors.indigo],
-                    ),
-                  ),
-                  child: const Icon(Icons.directions_car_filled_rounded, color: Colors.white, size: 44),
-                ),
-              ),
+              const AppMark(size: 84),
               const SizedBox(height: 22),
               const CupertinoActivityIndicator(),
             ],

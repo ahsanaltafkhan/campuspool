@@ -13,6 +13,7 @@ import '../../models/verification.dart';
 import '../../providers/feature_providers.dart';
 import '../../providers/providers.dart';
 import '../../services/settings_service.dart';
+import '../seats/seat_dots.dart';
 
 /// Verification progress: (done, total) over the layers this user needs.
 (int, int) verificationProgress(AppUser me) {
@@ -97,6 +98,7 @@ class ProfileScreen extends ConsumerWidget {
     final alerts = ref.watch(myAlertsProvider).value?.where((a) => a.active).length ?? 0;
     final places = ref.watch(savedPlacesProvider).value?.length ?? 0;
     final contacts = ref.watch(trustedContactsProvider).value?.length ?? 0;
+    final blocked = ref.watch(blocksProvider).value?.length ?? 0;
     final email = ref.watch(authUserProvider).value?.email ?? '';
 
     return LargeTitlePage(
@@ -210,6 +212,13 @@ class ProfileScreen extends ConsumerWidget {
                 title: 'Report a Concern',
                 onTap: () => context.push('/report'),
               ),
+              AppleRow(
+                icon: CupertinoIcons.hand_raised_fill,
+                iconColor: AppColors.gray,
+                title: 'Blocked People',
+                value: blocked == 0 ? null : '$blocked',
+                onTap: () => context.push('/blocked'),
+              ),
             ],
           ),
         ),
@@ -242,14 +251,32 @@ class ProfileScreen extends ConsumerWidget {
               header: 'Vehicle',
               children: [
                 AppleRow(
-                  icon: CupertinoIcons.car_detailed,
+                  icon: vehicleIcon(me.vehicle!.type),
                   title: me.vehicle!.title,
                   subtitle: 'Plate ${me.vehicle!.plate}',
-                  value: '${me.vehicle!.seats} seats',
+                  value: '${me.vehicle!.seats} seat${me.vehicle!.seats == 1 ? '' : 's'}',
                 ),
               ],
             ),
           ),
+        SliverToBoxAdapter(
+          child: InsetGroup(
+            header: 'About',
+            children: [
+              AppleRow(
+                icon: CupertinoIcons.lock_shield_fill,
+                title: 'Privacy Policy',
+                onTap: () => context.push('/legal/privacy'),
+              ),
+              AppleRow(
+                icon: CupertinoIcons.doc_plaintext,
+                iconColor: AppColors.gray,
+                title: 'Terms of Use',
+                onTap: () => context.push('/legal/terms'),
+              ),
+            ],
+          ),
+        ),
         SliverToBoxAdapter(
           child: InsetGroup(
             footer: 'Signed in as $email',
@@ -269,6 +296,11 @@ class ProfileScreen extends ConsumerWidget {
                   ref.read(homeTabProvider.notifier).select(0);
                   await ref.read(authServiceProvider).signOut();
                 },
+              ),
+              AppleRow(
+                title: 'Delete Account',
+                destructive: true,
+                onTap: () => context.push('/delete-account'),
               ),
             ],
           ),

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme/app_theme.dart';
 import '../providers/providers.dart';
+import '../providers/tracking_provider.dart';
 import 'router.dart';
 
 class CampusPoolApp extends ConsumerStatefulWidget {
@@ -47,6 +48,9 @@ class _CampusPoolAppState extends ConsumerState<CampusPoolApp> {
         }
       },
     );
+
+    // Shares the driver's position while a ride is active, on any screen.
+    ref.listen(trackingProvider, (_, _) {});
 
     return MaterialApp.router(
       title: 'CampusPool',
